@@ -26,14 +26,14 @@ func NewBookingService(uc *usecase.BookingUsecase, cursorSecret []byte) *Booking
 
 // Register mendaftarkan seluruh endpoint booking ke router Fiber.
 // Sesuai dengan kontrak tim (ADR-02), setiap service mengekspor Register.
-func (s *BookingService) Register(router fiber.Router) {
+func (s *BookingService) Register(router fiber.Router, g middleware.Guards) {
 	bookings := router.Group("/bookings")
 
 	// Endpoint reservasi hold & manajemen booking attendee
-	bookings.Post("", s.CreateHold)
-	bookings.Get("", s.ListBookings)
-	bookings.Get("/:id", s.GetBooking)
-	bookings.Post("/:id/cancel", s.CancelHold)
+	bookings.Post("", g.Require, s.CreateHold)
+	bookings.Get("", g.Require, s.ListBookings)
+	bookings.Get("/:id", g.Require, s.GetBooking)
+	bookings.Post("/:id/cancel", g.Require, s.CancelHold)
 }
 
 // CreateHold menangani POST /api/v1/bookings.
@@ -43,16 +43,9 @@ func (s *BookingService) CreateHold(c *fiber.Ctx) error {
 		return helper.Unauthenticated()
 	}
 
-	idempotencyKey := strings.TrimSpace(c.Get("Idempotency-Key"))
-	if idempotencyKey == "" {
-		return helper.NewValidationError(map[string]string{
-			"idempotency_key": "Header Idempotency-Key wajib disertakan.",
-		})
-	}
-	if len(idempotencyKey) < 16 || len(idempotencyKey) > 128 {
-		return helper.NewValidationError(map[string]string{
-			"idempotency_key": "Panjang Idempotency-Key harus antara 16 dan 128 karakter.",
-		})
+	idempotencyKey, err := idempotencyKey(c)
+	if err != nil {
+		return err
 	}
 
 	var req model.CreateBookingRequest
@@ -111,7 +104,7 @@ func (s *BookingService) GetBooking(c *fiber.Ctx) error {
 
 	bookingID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID booking tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID booking tidak valid."})
 	}
 
 	resp, err := s.uc.GetBooking(c.UserContext(), bookingID, actor.UserID, actor.Role)
@@ -138,7 +131,7 @@ func (s *BookingService) ListBookings(c *fiber.Ctx) error {
 	if raw := c.Query("cursor"); raw != "" {
 		decoded, err := helper.DecodeCursor(s.cursorSecret, raw)
 		if err != nil {
-			return helper.NewAppError(400, "MALFORMED_JSON", "Cursor tidak valid.")
+			return helper.NewValidationError(map[string]string{"cursor": "Cursor tidak valid."})
 		}
 		cursor = &decoded
 	}
@@ -175,13 +168,34 @@ func (s *BookingService) CancelHold(c *fiber.Ctx) error {
 
 	bookingID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID booking tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID booking tidak valid."})
+	}
+
+	idempotencyKey, err := idempotencyKey(c)
+	if err != nil {
+		return err
 	}
 
 	requestID := helper.RequestID(c)
-	if err := s.uc.CancelHold(c.UserContext(), bookingID, actor.UserID, requestID); err != nil {
+	if err := s.uc.CancelHold(c.UserContext(), bookingID, actor.UserID, idempotencyKey, requestID); err != nil {
 		return err
 	}
 
 	return helper.OK(c, fiber.Map{"message": "Reservasi berhasil dibatalkan."})
+}
+
+// idempotencyKey membaca header Idempotency-Key (wajib, 16 sampai 128 karakter).
+func idempotencyKey(c *fiber.Ctx) (string, error) {
+	key := strings.TrimSpace(c.Get("Idempotency-Key"))
+	if key == "" {
+		return "", helper.NewValidationError(map[string]string{
+			"idempotency_key": "Header Idempotency-Key wajib disertakan.",
+		})
+	}
+	if len(key) < 16 || len(key) > 128 {
+		return "", helper.NewValidationError(map[string]string{
+			"idempotency_key": "Panjang Idempotency-Key harus antara 16 dan 128 karakter.",
+		})
+	}
+	return key, nil
 }

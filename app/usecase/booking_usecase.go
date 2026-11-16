@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -102,11 +103,6 @@ func (uc *BookingUsecase) CreateHold(ctx context.Context, req CreateHoldRequestI
 			return fmt.Errorf("ambil event guard: %w", err)
 		}
 
-		now := time.Now().UTC()
-		if !event.IsSaleActive(now) {
-			return helper.Conflict("CONFLICT", "Penjualan tiket untuk event ini sedang tidak aktif.")
-		}
-
 		// 2. Idempotency Record (INSERT ON CONFLICT / SELECT FOR UPDATE)
 		idemRecord := &model.IdempotencyRecord{
 			UserID:         req.UserID,
@@ -135,6 +131,12 @@ func (uc *BookingUsecase) CreateHold(ctx context.Context, req CreateHoldRequestI
 			}
 			result = &resp
 			return nil
+		}
+
+		// Replay sudah ditangani di atas; state penjualan baru diperiksa untuk operasi baru.
+		now := time.Now().UTC()
+		if !event.IsSaleActive(now) {
+			return helper.Conflict("SALE_NOT_ACTIVE", "Penjualan tiket untuk event ini sedang tidak aktif.")
 		}
 
 		// 3. User Event Limit (Baris stabil FOR UPDATE)
@@ -210,7 +212,7 @@ func (uc *BookingUsecase) CreateHold(ctx context.Context, req CreateHoldRequestI
 
 		// 7. Inventory Movement Ledger
 		movement := &model.InventoryMovement{
-			OperationID:  req.IdempotencyKey,
+			OperationID:  operationID(idemRecord.OperationScope, req.UserID, req.IdempotencyKey),
 			TierID:       req.TierID,
 			BookingID:    booking.ID,
 			MovementType: model.MovementHold,
@@ -282,9 +284,63 @@ func (uc *BookingUsecase) CreateHold(ctx context.Context, req CreateHoldRequestI
 }
 
 // CancelHold membatalkan booking HELD sebelum payment attempt dibuat.
-func (uc *BookingUsecase) CancelHold(ctx context.Context, bookingID int64, userID int64, requestID string) error {
+// Idempotency-Key wajib; retry dengan key dan booking yang sama mengembalikan hasil lama.
+// Urutan lock mengikuti kontrak: event guard, idempotency, user limit, booking, tier.
+func (uc *BookingUsecase) CancelHold(ctx context.Context, bookingID int64, userID int64, idempotencyKey string, requestID string) error {
+	if idempotencyKey == "" {
+		return helper.NewValidationError(map[string]string{"idempotency_key": "Idempotency-Key wajib disertakan."})
+	}
+	payload, _ := json.Marshal(map[string]any{"booking_id": bookingID})
+
 	return uc.txMgr.WithTx(ctx, func(ctx context.Context, tx repository.DBTX) error {
-		// 1. Kunci booking FOR UPDATE
+		// Baca tanpa lock hanya untuk mengetahui event dan pemilik; keputusan diambil setelah lock.
+		peek, err := uc.bookingRepo.GetByID(ctx, tx, bookingID)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return helper.NotFound()
+			}
+			return fmt.Errorf("ambil booking: %w", err)
+		}
+		if peek.UserID != userID {
+			return helper.NotFound()
+		}
+
+		// 1. Event guard
+		if _, err := uc.eventRepo.GetByIDForShare(ctx, tx, peek.EventID); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return helper.NotFound()
+			}
+			return fmt.Errorf("ambil event guard: %w", err)
+		}
+
+		// 2. Idempotency record
+		idem := &model.IdempotencyRecord{
+			UserID:         userID,
+			OperationScope: fmt.Sprintf("booking:cancel:%d", bookingID),
+			IdempotencyKey: idempotencyKey,
+			RequestHash:    repository.HashPayload(payload),
+			RetentionUntil: time.Now().UTC().Add(30 * 24 * time.Hour),
+		}
+		existing, isNew, err := uc.idempotencyRepo.InsertOrGet(ctx, tx, idem)
+		if err != nil {
+			if errors.Is(err, repository.ErrIdempotencyKeyReused) {
+				return helper.Conflict("IDEMPOTENCY_KEY_REUSED", "Idempotency-Key sudah dipakai dengan request berbeda.")
+			}
+			if errors.Is(err, repository.ErrOperationInProgress) {
+				return helper.Conflict("OPERATION_IN_PROGRESS", "Operasi dengan Idempotency-Key ini sedang berlangsung.")
+			}
+			return fmt.Errorf("idempotency check: %w", err)
+		}
+		if !isNew && existing.IsCompleted() {
+			return nil
+		}
+
+		// 3. User event limit
+		if _, err := uc.userLimitRepo.UpsertAndLock(ctx, tx, peek.EventID, userID, 1); err != nil {
+			return fmt.Errorf("lock user event limit: %w", err)
+		}
+
+		// 4. Booking FOR UPDATE, validasi ulang setelah lock
 		booking, err := uc.bookingRepo.GetByIDForUpdate(ctx, tx, bookingID)
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
@@ -292,58 +348,45 @@ func (uc *BookingUsecase) CancelHold(ctx context.Context, bookingID int64, userI
 			}
 			return fmt.Errorf("ambil booking: %w", err)
 		}
-
-		// Pastikan ownership
 		if booking.UserID != userID {
 			return helper.NotFound()
 		}
-
-		// Hanya booking HELD yang bisa dibatalkan attendee
 		if !booking.CanCancel() {
-			return helper.Conflict("CONFLICT", "Hanya booking HELD yang bisa dibatalkan.")
+			return helper.Conflict("BOOKING_NOT_CANCELLABLE", "Hanya booking HELD yang bisa dibatalkan.")
 		}
 
-		// 2. Kunci dan lepaskan stok tier
+		// 5. Tier
 		if err := uc.tierRepo.ReleaseHeldStock(ctx, tx, booking.TierID, booking.Quantity); err != nil {
 			return fmt.Errorf("lepas stok tier: %w", err)
 		}
-
-		// 3. Kurangi held pada user limit
 		if err := uc.userLimitRepo.SubtractHeld(ctx, tx, booking.EventID, booking.UserID, booking.Quantity); err != nil {
 			return fmt.Errorf("kurangi user limit held: %w", err)
 		}
 
-		// 4. Ubah status booking ke CANCELLED
 		booking.Status = model.BookingStatusCancelled
 		booking.Version++
 		if err := uc.bookingRepo.Update(ctx, tx, booking); err != nil {
 			return fmt.Errorf("update status booking: %w", err)
 		}
 
-		// 5. Catat Inventory Movement
 		movement := &model.InventoryMovement{
-			OperationID:  fmt.Sprintf("cancel:%d:%s", booking.ID, requestID),
+			OperationID:  operationID(idem.OperationScope, userID, idempotencyKey),
 			TierID:       booking.TierID,
 			BookingID:    booking.ID,
 			MovementType: model.MovementReleaseCancel,
 			DeltaHeld:    -booking.Quantity,
-			DeltaSold:    0,
-			DeltaRetired: 0,
 			Reason:       fmt.Sprintf("Cancel booking %s oleh attendee", booking.BookingCode),
 		}
 		if err := uc.inventoryRepo.Create(ctx, tx, movement); err != nil {
 			return fmt.Errorf("catat ledger: %w", err)
 		}
 
-		// 6. Outbox Event (BookingCancelled)
-		payloadMap := map[string]any{
+		payloadJSON, _ := json.Marshal(map[string]any{
 			"booking_id":   booking.ID,
 			"booking_code": booking.BookingCode,
 			"user_id":      booking.UserID,
 			"event_id":     booking.EventID,
-		}
-		payloadJSON, _ := json.Marshal(payloadMap)
-
+		})
 		outbox := &model.Outbox{
 			ID:               uuid.NewString(),
 			AggregateID:      fmt.Sprintf("booking:%d", booking.ID),
@@ -356,7 +399,6 @@ func (uc *BookingUsecase) CancelHold(ctx context.Context, bookingID int64, userI
 			return fmt.Errorf("catat outbox: %w", err)
 		}
 
-		// 7. Audit Log
 		audit := &model.AuditLog{
 			ActorID:      &userID,
 			Action:       "booking.cancel",
@@ -364,8 +406,166 @@ func (uc *BookingUsecase) CancelHold(ctx context.Context, bookingID int64, userI
 			ResourceID:   fmt.Sprintf("%d", booking.ID),
 			RequestID:    requestID,
 		}
-		return uc.auditRepo.Create(ctx, tx, audit)
+		if err := uc.auditRepo.Create(ctx, tx, audit); err != nil {
+			return fmt.Errorf("catat audit: %w", err)
+		}
+
+		return uc.idempotencyRepo.Complete(ctx, tx, userID, idem.OperationScope, idempotencyKey,
+			200, []byte("{}"), fmt.Sprintf("%d", booking.ID))
 	})
+}
+
+// ExpireDue melepaskan hold yang sudah melewati release_at dan mengembalikan jumlah booking yang di-expire.
+// Daftar kandidat dibaca tanpa lock. Tiap booking diproses dalam transaksinya sendiri dengan urutan
+// lock kontrak (event guard, user limit, booking, tier), dan keputusan jatuh tempo memakai jam database.
+// Pemindaian ganda aman: booking yang sudah diproses tidak lagi aktif sehingga dilewati.
+func (uc *BookingUsecase) ExpireDue(ctx context.Context, limit int) (int, error) {
+	candidates, err := uc.bookingRepo.ListDueRelease(ctx, nil, time.Now().UTC(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("list booking jatuh tempo: %w", err)
+	}
+	return uc.releaseAll(ctx, candidates, releaseSpec{
+		lock:     uc.bookingRepo.GetDueForUpdate,
+		status:   model.BookingStatusExpired,
+		movement: model.MovementReleaseExpire,
+		outbox:   model.OutboxEventBookingExpired,
+		action:   "booking.expire",
+		opPrefix: "expire",
+		reason:   "kedaluwarsa",
+	})
+}
+
+// ReleaseHoldsOfCancelledEvents membatalkan hold aktif milik event yang sudah CANCELLED dan melepas stoknya.
+// Pembatalan event hanya mengubah status event (cepat), jadi pelepasan booking dikerjakan di sini per booking.
+func (uc *BookingUsecase) ReleaseHoldsOfCancelledEvents(ctx context.Context, limit int) (int, error) {
+	candidates, err := uc.bookingRepo.ListActiveOfCancelledEvents(ctx, nil, limit)
+	if err != nil {
+		return 0, fmt.Errorf("list hold event batal: %w", err)
+	}
+	return uc.releaseAll(ctx, candidates, releaseSpec{
+		lock: func(ctx context.Context, tx repository.DBTX, id int64) (*model.Booking, error) {
+			b, err := uc.bookingRepo.GetByIDForUpdate(ctx, tx, id)
+			if err != nil {
+				return nil, err
+			}
+			if !b.IsActive() {
+				return nil, repository.ErrNotFound // sudah diproses
+			}
+			return b, nil
+		},
+		status:   model.BookingStatusCancelled,
+		movement: model.MovementReleaseCancel,
+		outbox:   model.OutboxEventBookingCancelled,
+		action:   "booking.cancel_by_event",
+		opPrefix: "event-cancel",
+		reason:   "dibatalkan karena event dibatalkan",
+	})
+}
+
+// releaseSpec membedakan jalur pelepasan hold: kriteria kunci, status akhir, dan catatan efek sampingnya.
+type releaseSpec struct {
+	// lock mengunci booking dan memvalidasi ulang kelayakannya; ErrNotFound berarti tidak ada yang dikerjakan.
+	lock     func(ctx context.Context, tx repository.DBTX, id int64) (*model.Booking, error)
+	status   string
+	movement string
+	outbox   string
+	action   string
+	opPrefix string
+	reason   string
+}
+
+func (uc *BookingUsecase) releaseAll(ctx context.Context, candidates []model.Booking, spec releaseSpec) (int, error) {
+	var errs []error
+	released := 0
+	for _, c := range candidates {
+		done, err := uc.releaseOne(ctx, c, spec)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s booking %d: %w", spec.action, c.ID, err))
+			continue
+		}
+		if done {
+			released++
+		}
+	}
+	return released, errors.Join(errs...)
+}
+
+func (uc *BookingUsecase) releaseOne(ctx context.Context, c model.Booking, spec releaseSpec) (bool, error) {
+	done := false
+	err := uc.txMgr.WithTx(ctx, func(ctx context.Context, tx repository.DBTX) error {
+		done = false
+
+		// 1. Event guard
+		if _, err := uc.eventRepo.GetByIDForShare(ctx, tx, c.EventID); err != nil {
+			return fmt.Errorf("ambil event guard: %w", err)
+		}
+		// 3. User event limit
+		if _, err := uc.userLimitRepo.UpsertAndLock(ctx, tx, c.EventID, c.UserID, 1); err != nil {
+			return fmt.Errorf("lock user event limit: %w", err)
+		}
+		// 4. Booking, divalidasi ulang setelah lock
+		booking, err := spec.lock(ctx, tx, c.ID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil // sudah diproses atau tidak lagi memenuhi syarat
+		}
+		if err != nil {
+			return fmt.Errorf("ambil booking: %w", err)
+		}
+		// 6. Tier
+		if err := uc.tierRepo.ReleaseHeldStock(ctx, tx, booking.TierID, booking.Quantity); err != nil {
+			return fmt.Errorf("lepas stok tier: %w", err)
+		}
+		if err := uc.userLimitRepo.SubtractHeld(ctx, tx, booking.EventID, booking.UserID, booking.Quantity); err != nil {
+			return fmt.Errorf("kurangi user limit held: %w", err)
+		}
+
+		booking.Status = spec.status
+		booking.Version++
+		if err := uc.bookingRepo.Update(ctx, tx, booking); err != nil {
+			return fmt.Errorf("update status booking: %w", err)
+		}
+
+		if err := uc.inventoryRepo.Create(ctx, tx, &model.InventoryMovement{
+			OperationID:  fmt.Sprintf("%s:%d", spec.opPrefix, booking.ID),
+			TierID:       booking.TierID,
+			BookingID:    booking.ID,
+			MovementType: spec.movement,
+			DeltaHeld:    -booking.Quantity,
+			Reason:       fmt.Sprintf("Hold booking %s %s", booking.BookingCode, spec.reason),
+		}); err != nil {
+			return fmt.Errorf("catat ledger: %w", err)
+		}
+
+		payload, _ := json.Marshal(map[string]any{
+			"booking_id":   booking.ID,
+			"booking_code": booking.BookingCode,
+			"user_id":      booking.UserID,
+			"event_id":     booking.EventID,
+		})
+		if err := uc.outboxRepo.Create(ctx, tx, &model.Outbox{
+			ID:               uuid.NewString(),
+			AggregateID:      fmt.Sprintf("booking:%d", booking.ID),
+			AggregateVersion: booking.Version,
+			EventType:        spec.outbox,
+			SchemaVersion:    1,
+			Payload:          payload,
+		}); err != nil {
+			return fmt.Errorf("catat outbox: %w", err)
+		}
+
+		if err := uc.auditRepo.Create(ctx, tx, &model.AuditLog{
+			Action:       spec.action,
+			ResourceType: "booking",
+			ResourceID:   fmt.Sprintf("%d", booking.ID),
+			RequestID:    "scheduler",
+		}); err != nil {
+			return fmt.Errorf("catat audit: %w", err)
+		}
+
+		done = true
+		return nil
+	})
+	return done, err
 }
 
 // GetBooking mengambil detail booking dengan verifikasi kepemilikan.
@@ -401,6 +601,14 @@ func (uc *BookingUsecase) ListUserBookings(ctx context.Context, userID int64, cu
 		responses[i] = model.ToBookingResponse(b)
 	}
 	return responses, nil
+}
+
+// operationID adalah identitas operasi pada ledger. Key idempotensi hanya unik per user,
+// jadi user dan scope ikut dimasukkan agar dua user dengan key sama tidak bertabrakan.
+// Hasilnya di-hash agar selalu muat di VARCHAR(128) walaupun key sepanjang 128 karakter.
+func operationID(scope string, userID int64, key string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%s", scope, userID, key)))
+	return "op_" + hex.EncodeToString(sum[:])
 }
 
 func generateBookingCode() (string, error) {
