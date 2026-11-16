@@ -75,26 +75,30 @@ func (a *AuthUsecase) Register(ctx context.Context, req model.RegisterRequest) e
 }
 
 // Login memeriksa kredensial dan status akun, lalu membuka sesi baru.
+// bcrypt (ratusan ms) berjalan di luar transaksi agar koneksi pool tidak tertahan saat lonjakan login.
 func (a *AuthUsecase) Login(ctx context.Context, req model.LoginRequest) (model.TokenResponse, error) {
+	var user model.User
+	err := a.tx.WithTxOnce(ctx, func(ctx context.Context, db repository.DBTX) error {
+		var err error
+		user, err = a.users.FindByEmail(ctx, db, req.Email)
+		return err
+	})
+	if errors.Is(err, repository.ErrNotFound) {
+		// Samakan waktu dengan jalur akun ada.
+		helper.ComparePassword(a.dummyHash, req.Password)
+		return model.TokenResponse{}, errInvalidCredentials
+	}
+	if err != nil {
+		return model.TokenResponse{}, err
+	}
+
+	if !helper.ComparePassword(user.PasswordHash, req.Password) || model.LoginBlockReason(user.Status) != nil {
+		return model.TokenResponse{}, errInvalidCredentials
+	}
+
 	var session model.TokenResponse
-	err := a.tx.WithTx(ctx, func(ctx context.Context, db repository.DBTX) error {
-		user, err := a.users.FindByEmail(ctx, db, req.Email)
-		if errors.Is(err, repository.ErrNotFound) {
-			// Samakan waktu dengan jalur akun ada.
-			helper.ComparePassword(a.dummyHash, req.Password)
-			return errInvalidCredentials
-		}
-		if err != nil {
-			return err
-		}
-
-		if !helper.ComparePassword(user.PasswordHash, req.Password) {
-			return errInvalidCredentials
-		}
-		if model.LoginBlockReason(user.Status) != nil {
-			return errInvalidCredentials
-		}
-
+	err = a.tx.WithTx(ctx, func(ctx context.Context, db repository.DBTX) error {
+		var err error
 		session, err = a.issueSession(ctx, db, user, uuid.NewString(), nil)
 		return err
 	})

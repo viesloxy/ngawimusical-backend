@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"github.com/viesloxy/ngawimusical-backend/app/usecase"
 	"math"
 	"net/http"
@@ -269,24 +270,23 @@ func (s *AuthService) VerifyAccess(ctx context.Context, raw string) (middleware.
 func (s *AuthService) verifyAccess(ctx context.Context, raw string) (middleware.Actor, error) {
 	claims, err := s.tokens.ParseAccess(raw)
 	if err != nil {
-		return middleware.Actor{}, err
+		return middleware.Actor{}, middleware.ErrInvalidToken
 	}
 
+	// Satu query baca tanpa transaksi. Permission tidak dimuat: otorisasi memakai role dan ownership (ADR-08).
 	var actor middleware.Actor
-	err = s.tx.WithTxOnce(ctx, func(ctx context.Context, db repository.DBTX) error {
+	err = s.tx.WithRead(ctx, func(ctx context.Context, db repository.DBTX) error {
 		user, err := s.users.FindByID(ctx, db, claims.UserID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return middleware.ErrInvalidToken
+		}
 		if err != nil {
 			return err
 		}
 		if model.LoginBlockReason(user.Status) != nil || user.AuthVersion != claims.AuthVersion {
-			return usecase.ErrSessionInvalid
+			return middleware.ErrInvalidToken
 		}
-
-		permissions, err := s.users.ListPermissions(ctx, db, user.ID)
-		if err != nil {
-			return err
-		}
-		actor = middleware.Actor{UserID: user.ID, Role: user.RoleName, Permissions: permissions}
+		actor = middleware.Actor{UserID: user.ID, Role: user.RoleName}
 		return nil
 	})
 	return actor, err

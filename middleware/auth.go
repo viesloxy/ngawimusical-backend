@@ -2,12 +2,17 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/viesloxy/ngawimusical-backend/helper"
 )
+
+// ErrInvalidToken menandai token yang memang tidak sah (rusak, kedaluwarsa, sesi dicabut, akun diblokir).
+// Error lain dari verifier (database sibuk atau mati) bukan salah klien dan tidak boleh menjadi 401.
+var ErrInvalidToken = errors.New("token tidak valid")
 
 // AccessVerifier memverifikasi access token mentah dan mengembalikan actor-nya.
 // Implementasinya disuntikkan dari service agar middleware tidak tahu detail JWT.
@@ -23,8 +28,11 @@ func RequireAuth(verify AccessVerifier) fiber.Handler {
 		}
 
 		actor, err := verify(c.UserContext(), raw)
-		if err != nil {
+		if errors.Is(err, ErrInvalidToken) {
 			return helper.Unauthenticated()
+		}
+		if err != nil {
+			return err
 		}
 
 		SetActor(c, actor)
