@@ -2,10 +2,13 @@ package database
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"path"
 	"sort"
 	"strings"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/viesloxy/ngawimusical-backend/app/repository"
 	"github.com/viesloxy/ngawimusical-backend/config"
+	"github.com/viesloxy/ngawimusical-backend/helper"
 )
 
 //go:embed migrations/*.sql
@@ -54,92 +58,111 @@ func NewPostgres(ctx context.Context, cfg config.DBConfig) (*pgxpool.Pool, error
 	return pool, nil
 }
 
+// migrationLockKey adalah kunci advisory lock yang membuat migrasi berjalan satu proses pada satu waktu.
+const migrationLockKey int64 = 0x4e474157494d55
+
 // Migrate menjalankan seluruh file migrasi SQL yang belum tercatat di schema_migrations.
-// Migrasi memakai advisory lock agar aman ketika API, worker, dan scheduler start bersamaan.
+// Semua migrasi yang tertunda berjalan dalam satu transaksi dan atomik: bila satu gagal, tidak ada yang tersimpan.
+// Advisory lock berlaku selama transaksi, jadi API, worker, dan scheduler yang start bersamaan saling menunggu,
+// dan lock otomatis lepas bila proses mati.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	const migrationLockKey int64 = 0x4e474157494d55
+	return applyMigrations(ctx, pool, migrationFiles, "migrations", "schema_migrations")
+}
 
-	conn, err := pool.Acquire(ctx)
+func applyMigrations(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, dir, tracker string) error {
+	table := pgx.Identifier{tracker}.Sanitize()
+
+	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("ambil koneksi untuk migrasi: %w", err)
+		return fmt.Errorf("mulai transaksi migrasi: %w", err)
 	}
-	defer conn.Release()
+	defer func() { _ = tx.Rollback(context.Background()) }()
 
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrationLockKey); err != nil {
+	// Pool runtime memasang lock_timeout dan statement_timeout pendek untuk query transaksi.
+	// Keduanya tidak cocok untuk migrasi: menunggu proses lain dan DDL pada tabel besar bisa lebih lama.
+	for _, q := range []string{`SET LOCAL lock_timeout = 0`, `SET LOCAL statement_timeout = 0`} {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			return fmt.Errorf("atur batas waktu migrasi: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLockKey); err != nil {
 		return fmt.Errorf("ambil advisory lock migrasi: %w", err)
 	}
-	defer func() {
-		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, migrationLockKey)
-	}()
 
-	const createTracker = `
-		CREATE TABLE IF NOT EXISTS schema_migrations (
+	if _, err := tx.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS `+table+` (
 			version VARCHAR(255) PRIMARY KEY,
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
-		)`
-
-	if _, err := conn.Exec(ctx, createTracker); err != nil {
-		return fmt.Errorf("buat tabel schema_migrations: %w", err)
+		)`); err != nil {
+		return fmt.Errorf("buat tabel %s: %w", tracker, err)
+	}
+	if _, err := tx.Exec(ctx, `ALTER TABLE `+table+` ADD COLUMN IF NOT EXISTS checksum CHAR(64)`); err != nil {
+		return fmt.Errorf("tambah kolom checksum: %w", err)
 	}
 
-	entries, err := fs.ReadDir(migrationFiles, "migrations")
+	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return fmt.Errorf("baca folder migrasi: %w", err)
 	}
-
 	sort.Slice(entries, func(i, j int) bool {
 		return entries[i].Name() < entries[j].Name()
 	})
 
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".sql") {
 			continue
 		}
 
-		var applied bool
-		if err := conn.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`,
-			entry.Name(),
-		).Scan(&applied); err != nil {
-			return fmt.Errorf("periksa status migrasi %s: %w", entry.Name(), err)
-		}
-		if applied {
-			continue
-		}
-
-		content, err := migrationFiles.ReadFile(path.Join("migrations", entry.Name()))
+		content, err := fs.ReadFile(fsys, path.Join(dir, name))
 		if err != nil {
-			return fmt.Errorf("baca migrasi %s: %w", entry.Name(), err)
+			return fmt.Errorf("baca migrasi %s: %w", name, err)
 		}
+		sum := migrationChecksum(content)
 
-		tx, err := conn.Begin(ctx)
-		if err != nil {
-			return fmt.Errorf("mulai transaksi migrasi %s: %w", entry.Name(), err)
-		}
-
-		if _, err := tx.Exec(ctx, string(content)); err != nil {
-			_ = tx.Rollback(ctx)
-			return fmt.Errorf("jalankan migrasi %s: %w", entry.Name(), err)
-		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO schema_migrations (version) VALUES ($1)`,
-			entry.Name(),
-		); err != nil {
-			_ = tx.Rollback(ctx)
-			return fmt.Errorf("catat migrasi %s: %w", entry.Name(), err)
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return fmt.Errorf("commit migrasi %s: %w", entry.Name(), err)
+		var stored *string
+		err = tx.QueryRow(ctx, `SELECT checksum FROM `+table+` WHERE version = $1`, name).Scan(&stored)
+		switch {
+		case err == nil && stored == nil:
+			// Dicatat sebelum kolom checksum ada: percayai isi saat ini dan catat.
+			if _, err := tx.Exec(ctx, `UPDATE `+table+` SET checksum = $2 WHERE version = $1`, name, sum); err != nil {
+				return fmt.Errorf("catat checksum %s: %w", name, err)
+			}
+		case err == nil && *stored != sum:
+			return fmt.Errorf("migrasi %s berubah setelah diterapkan: buat file migrasi baru, jangan ubah yang lama", name)
+		case err == nil:
+			// sudah diterapkan dan cocok
+		case errors.Is(err, pgx.ErrNoRows):
+			if _, err := tx.Exec(ctx, string(content)); err != nil {
+				return fmt.Errorf("jalankan migrasi %s: %w", name, err)
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO `+table+` (version, checksum) VALUES ($1, $2)`, name, sum); err != nil {
+				return fmt.Errorf("catat migrasi %s: %w", name, err)
+			}
+		default:
+			return fmt.Errorf("periksa status migrasi %s: %w", name, err)
 		}
 	}
 
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit migrasi: %w", err)
+	}
 	return nil
+}
+
+// migrationChecksum menghitung SHA-256 isi migrasi dengan akhir baris dinormalkan,
+// agar checkout Windows (CRLF) dan Linux (LF) menghasilkan nilai yang sama.
+func migrationChecksum(content []byte) string {
+	normalized := strings.ReplaceAll(string(content), "\r\n", "\n")
+	sum := sha256.Sum256([]byte(normalized))
+	return hex.EncodeToString(sum[:])
 }
 
 // TxManager menjalankan pekerjaan usecase dalam transaksi PostgreSQL.
 type TxManager struct {
 	pool       *pgxpool.Pool
 	maxRetries int
+	deadline   time.Duration
 }
 
 func NewTxManager(pool *pgxpool.Pool, maxRetries int) *TxManager {
@@ -147,6 +170,23 @@ func NewTxManager(pool *pgxpool.Pool, maxRetries int) *TxManager {
 		maxRetries = 0
 	}
 	return &TxManager{pool: pool, maxRetries: maxRetries}
+}
+
+// WithDeadline membatasi total waktu satu pemanggilan WithTx/WithTxOnce, termasuk antrean koneksi,
+// seluruh retry, dan backoff. Nol berarti tanpa batas tambahan selain konteks pemanggil.
+func (m *TxManager) WithDeadline(d time.Duration) *TxManager {
+	m.deadline = d
+	return m
+}
+
+// WithRead menjalankan query baca langsung di pool tanpa BEGIN/COMMIT. Batas waktu dan pemetaan beban sama dengan WithTx.
+func (m *TxManager) WithRead(ctx context.Context, fn repository.TxFunc) error {
+	if m.deadline > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, m.deadline)
+		defer cancel()
+	}
+	return mapBusy(fn(ctx, m.pool))
 }
 
 var _ repository.TxManager = (*TxManager)(nil)
@@ -160,6 +200,30 @@ func (m *TxManager) WithTxOnce(ctx context.Context, fn repository.TxFunc) error 
 }
 
 func (m *TxManager) run(ctx context.Context, fn repository.TxFunc, retry bool) error {
+	if m.deadline > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, m.deadline)
+		defer cancel()
+	}
+	return mapBusy(m.runWithRetry(ctx, fn, retry))
+}
+
+// mapBusy mengubah kegagalan karena beban (lock_timeout, statement_timeout, deadline) menjadi
+// 503 SYSTEM_BUSY yang bisa diulang klien. Error lain dikembalikan apa adanya.
+func mapBusy(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	busy := errors.Is(err, context.DeadlineExceeded) ||
+		(errors.As(err, &pgErr) && (pgErr.Code == "55P03" || pgErr.Code == "57014"))
+	if !busy {
+		return err
+	}
+	return helper.WrapAppError(err, http.StatusServiceUnavailable, "SYSTEM_BUSY", "Sistem sedang sibuk, coba lagi.").WithRetryable(true)
+}
+
+func (m *TxManager) runWithRetry(ctx context.Context, fn repository.TxFunc, retry bool) error {
 	var lastErr error
 
 	for attempt := 0; ; attempt++ {
@@ -189,7 +253,10 @@ func (m *TxManager) runOnce(ctx context.Context, fn repository.TxFunc) error {
 	}
 
 	defer func() {
-		_ = tx.Rollback(context.Background())
+		// Konteks baru agar rollback tetap jalan saat ctx habis, tetapi dibatasi agar tidak menahan koneksi.
+		rbCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = tx.Rollback(rbCtx)
 	}()
 
 	if err := fn(ctx, tx); err != nil {

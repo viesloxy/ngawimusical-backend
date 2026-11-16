@@ -1,6 +1,7 @@
 package helper_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -215,5 +216,19 @@ func TestWriteCSVSanitizesFormula(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "aman") {
 		t.Fatalf("isi CSV tidak lengkap: %s", raw)
+	}
+}
+
+func TestErrorHandlerMapsDeadlineAndBusyTo503WithRetryAfter(t *testing.T) {
+	for name, err := range map[string]error{
+		"deadline":  context.DeadlineExceeded,
+		"app error": helper.Unavailable("SYSTEM_BUSY", "sibuk"),
+	} {
+		app := fiber.New(fiber.Config{ErrorHandler: helper.ErrorHandler})
+		app.Get("/", func(c *fiber.Ctx) error { return err })
+		resp, _ := app.Test(httptest.NewRequest("GET", "/", nil))
+		if resp.StatusCode != 503 || resp.Header.Get("Retry-After") == "" {
+			t.Errorf("%s: status=%d retry-after=%q; want 503 dan Retry-After", name, resp.StatusCode, resp.Header.Get("Retry-After"))
+		}
 	}
 }

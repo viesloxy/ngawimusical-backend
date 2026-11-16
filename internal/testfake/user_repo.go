@@ -197,3 +197,4 @@ type Tx struct{}
 
 func (Tx) WithTx(ctx context.Context, fn repository.TxFunc) error     { return fn(ctx, nil) }
 func (Tx) WithTxOnce(ctx context.Context, fn repository.TxFunc) error { return fn(ctx, nil) }
+func (Tx) WithRead(ctx context.Context, fn repository.TxFunc) error   { return fn(ctx, nil) }

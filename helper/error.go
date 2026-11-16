@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -112,8 +113,16 @@ type ErrorDetail struct {
 func ErrorHandler(c *fiber.Ctx, err error) error {
 	requestID := RequestID(c)
 
+	// Kegagalan akibat deadline di luar TxManager (query tanpa transaksi) juga berarti sistem sibuk.
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = Unavailable("SYSTEM_BUSY", "Sistem sedang sibuk, coba lagi.")
+	}
+
 	var appErr *AppError
 	if errors.As(err, &appErr) {
+		if appErr.Status == http.StatusServiceUnavailable && c.GetRespHeader(fiber.HeaderRetryAfter) == "" {
+			c.Set(fiber.HeaderRetryAfter, "1")
+		}
 		return c.Status(appErr.Status).JSON(newErrorResponse(ErrorDetail{
 			Code:      appErr.Code,
 			Message:   appErr.Message,
