@@ -8,9 +8,11 @@ import (
 	"github.com/viesloxy/ngawimusical-backend/config"
 )
 
-// Run menjalankan worker pembayaran, refund, dan notifikasi.
-// Tahap ini masih berupa loop kosong sampai processor dan relay diimplementasikan.
-func Run(ctx context.Context, logger *slog.Logger, cfg config.WorkerConfig) error {
+// RelayFunc menjalankan satu putaran relay outbox dan mengembalikan ringkasan untuk log.
+type RelayFunc func(ctx context.Context) (string, error)
+
+// Run menjalankan relay outbox. Processor pembayaran, refund, dan notifikasi belum ada.
+func Run(ctx context.Context, logger *slog.Logger, cfg config.WorkerConfig, relay RelayFunc) error {
 	logger.Info("worker berjalan", "outbox_relay_interval", cfg.OutboxRelayInterval)
 
 	ticker := time.NewTicker(cfg.OutboxRelayInterval)
@@ -22,7 +24,12 @@ func Run(ctx context.Context, logger *slog.Logger, cfg config.WorkerConfig) erro
 			logger.Info("worker berhenti")
 			return nil
 		case <-ticker.C:
-			// Tempat pemrosesan outbox dan pekerjaan Asynq.
+			summary, err := relay(ctx)
+			if err != nil {
+				logger.Error("relay outbox gagal sebagian", "error", err, "hasil", summary)
+			} else if summary != "" {
+				logger.Info("relay outbox", "hasil", summary)
+			}
 		}
 	}
 }

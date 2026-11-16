@@ -103,6 +103,7 @@ type Outbox struct {
 	LeaseUntil       *time.Time `json:"lease_until,omitempty"`
 	NextAttemptAt    time.Time  `json:"next_attempt_at"`
 	PublishedAt      *time.Time `json:"published_at,omitempty"`
+	Attempts         int        `json:"attempts"`
 	CreatedAt        time.Time  `json:"created_at"`
 }
 
