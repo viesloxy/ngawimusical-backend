@@ -25,10 +25,8 @@ func Register(
 
 	auth.Register(api)
 
-	// Endpoint event dan booking boleh diakses tanpa token untuk operasi publik.
-	// Middleware ini hanya mengisi Actor bila token valid, lalu handler memutuskan
-	// apakah operasi tersebut membutuhkan login.
-	modules := api.Group("", middleware.OptionalAuth(auth.VerifyAccess))
-	event.Register(modules)
-	booking.Register(modules)
+	// Setiap route memilih penjaganya sendiri: Require untuk operasi login, Optional hanya untuk katalog publik.
+	guards := middleware.NewGuards(auth.VerifyAccess)
+	event.Register(api, guards)
+	booking.Register(api, guards)
 }

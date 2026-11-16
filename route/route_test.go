@@ -25,6 +25,8 @@ func (noopTxManager) WithTxOnce(ctx context.Context, fn repository.TxFunc) error
 	return nil
 }
 
+func (noopTxManager) WithRead(ctx context.Context, fn repository.TxFunc) error { return nil }
+
 func TestRegisterRoutes(t *testing.T) {
 	app := fiber.New()
 	health := service.NewHealthService("test")

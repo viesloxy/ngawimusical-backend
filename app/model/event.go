@@ -153,11 +153,13 @@ type UpdateEventRequest struct {
 	Title         *string `json:"title,omitempty" validate:"omitempty,min=3,max=150"`
 	Venue         *string `json:"venue,omitempty" validate:"omitempty,min=3,max=150"`
 	VenueCapacity *int    `json:"venue_capacity,omitempty" validate:"omitempty,gte=1"`
-	SaleOpenAt    *string `json:"sale_open_at,omitempty"`
-	SaleCloseAt   *string `json:"sale_close_at,omitempty"`
-	StartsAt      *string `json:"starts_at,omitempty"`
-	EndsAt        *string `json:"ends_at,omitempty"`
-	Version       int     `json:"version" validate:"required,gte=1"`
+	// MaxTicketsPerUser mengikuti CHECK database (1 sampai 10) dan dibekukan saat publish.
+	MaxTicketsPerUser *int    `json:"max_tickets_per_user,omitempty" validate:"omitempty,gte=1,lte=10"`
+	SaleOpenAt        *string `json:"sale_open_at,omitempty"`
+	SaleCloseAt       *string `json:"sale_close_at,omitempty"`
+	StartsAt          *string `json:"starts_at,omitempty"`
+	EndsAt            *string `json:"ends_at,omitempty"`
+	Version           int     `json:"version" validate:"required,gte=1"`
 }
 
 // CreateTierRequest adalah DTO untuk membuat tier baru.

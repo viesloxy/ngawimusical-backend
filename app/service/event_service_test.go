@@ -140,6 +140,14 @@ func (f *fakeTierRepo) ListByEventID(ctx context.Context, tx repository.DBTX, ev
 	return list, nil
 }
 
+func (f *fakeTierRepo) Delete(ctx context.Context, tx repository.DBTX, id int64) error {
+	if _, ok := f.tiers[id]; !ok {
+		return repository.ErrNotFound
+	}
+	delete(f.tiers, id)
+	return nil
+}
+
 func (f *fakeTierRepo) Update(ctx context.Context, tx repository.DBTX, tier *model.TicketTier) error {
 	f.tiers[tier.ID] = tier
 	return nil
@@ -207,10 +215,13 @@ type fakeOutboxRepo struct{}
 func (f *fakeOutboxRepo) Create(ctx context.Context, tx repository.DBTX, o *model.Outbox) error {
 	return nil
 }
-func (f *fakeOutboxRepo) ClaimBatch(ctx context.Context, tx repository.DBTX, leaseOwner string, leaseUntil time.Time, limit int) ([]model.Outbox, error) {
+func (f *fakeOutboxRepo) ClaimBatch(ctx context.Context, tx repository.DBTX, leaseOwner string, lease time.Duration, limit int) ([]model.Outbox, error) {
 	return nil, nil
 }
-func (f *fakeOutboxRepo) MarkPublished(ctx context.Context, tx repository.DBTX, id string) error {
+func (f *fakeOutboxRepo) MarkFailed(ctx context.Context, tx repository.DBTX, id string, leaseOwner string, reason string, retryIn time.Duration) error {
+	return nil
+}
+func (f *fakeOutboxRepo) MarkPublished(ctx context.Context, tx repository.DBTX, id, leaseOwner string) error {
 	return nil
 }
 
@@ -238,6 +249,8 @@ func (m *noopTxMgr) WithTxOnce(ctx context.Context, fn repository.TxFunc) error 
 	return fn(ctx, nil)
 }
 
+func (m *noopTxMgr) WithRead(ctx context.Context, fn repository.TxFunc) error { return fn(ctx, nil) }
+
 func setupEventTestApp() (*fiber.App, *fakeEventRepo, *fakeTierRepo) {
 	app := fiber.New(fiber.Config{
 		ErrorHandler: helper.ErrorHandler,
@@ -254,7 +267,7 @@ func setupEventTestApp() (*fiber.App, *fakeEventRepo, *fakeTierRepo) {
 	svc := service.NewEventService(uc, []byte("test-secret-at-least-32-bytes-long!"))
 
 	api := app.Group("/api/v1")
-	svc.Register(api)
+	svc.Register(api, passGuards)
 
 	return app, eventRepo, tierRepo
 }
@@ -345,7 +358,7 @@ func TestEventService_CreateEvent_WithActor(t *testing.T) {
 	})
 
 	api := app.Group("/api/v1")
-	svc.Register(api)
+	svc.Register(api, passGuards)
 
 	payload := `{"title":"Konser Test","venue":"Stadion Ngawi","venue_capacity":1000,"max_tickets_per_user":4,"sale_open_at":"2026-12-01T00:00:00Z","sale_close_at":"2026-12-01T12:00:00Z","starts_at":"2026-12-01T18:00:00Z","ends_at":"2026-12-01T22:00:00Z"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/events", strings.NewReader(payload))
@@ -378,7 +391,7 @@ func newEventAppAs(actor *middleware.Actor, events ...*model.Event) (*fiber.App,
 			return c.Next()
 		})
 	}
-	svc.Register(app.Group("/api/v1"))
+	svc.Register(app.Group("/api/v1"), passGuards)
 	return app, eventRepo
 }
 
@@ -432,5 +445,186 @@ func TestListTiersOfPublishedEventVisibleToPublic(t *testing.T) {
 	resp, _ := doRequest(t, app, req)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("event published harus terbuka untuk publik, dapat %d", resp.StatusCode)
+	}
+}
+
+func publishedEvent() *model.Event {
+	return &model.Event{ID: 1, OrganizerID: 10, Status: model.EventStatusPublished, SaleControl: model.SaleControlEnabled, Version: 1}
+}
+
+func TestAdminCanPauseAndCloseAnyEvent(t *testing.T) {
+	for _, path := range []string{"pause", "close"} {
+		event := publishedEvent()
+		app, _ := newEventAppAs(&middleware.Actor{UserID: 1, Role: model.RoleAdmin}, event)
+
+		resp, body := postJSON(t, app, "/api/v1/events/1/"+path, `{}`, nil)
+		if resp.StatusCode >= 300 {
+			t.Errorf("admin %s event orang lain = %d (%s); want sukses", path, resp.StatusCode, body)
+		}
+	}
+}
+
+func TestOwnerNoLongerOrganizerCannotManageOwnEvent(t *testing.T) {
+	event := publishedEvent()
+	app, _ := newEventAppAs(&middleware.Actor{UserID: 10, Role: model.RoleAttendee}, event)
+
+	resp, _ := postJSON(t, app, "/api/v1/events/1/pause", `{}`, nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("pemilik yang sudah bukan organizer = %d; want 403", resp.StatusCode)
+	}
+}
+
+func TestOtherOrganizerGets404OnEveryMutation(t *testing.T) {
+	for _, path := range []string{"pause", "resume", "close", "publish", "complete"} {
+		app, _ := newEventAppAs(&middleware.Actor{UserID: 99, Role: model.RoleOrganizer}, publishedEvent())
+		resp, _ := postJSON(t, app, "/api/v1/events/1/"+path, `{}`, nil)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("organizer lain %s = %d; want 404", path, resp.StatusCode)
+		}
+	}
+}
+
+// lifecycleApp memasang event service dengan admin sebagai aktor dan mengembalikan repo untuk diasersi.
+func lifecycleApp(event *model.Event, tiers ...*model.TicketTier) (*fiber.App, *fakeEventRepo, *fakeTierRepo) {
+	app := fiber.New(fiber.Config{ErrorHandler: helper.ErrorHandler})
+	eventRepo := newFakeEventRepo()
+	eventRepo.events[event.ID] = event
+	tierRepo := newFakeTierRepo()
+	for _, t := range tiers {
+		tierRepo.tiers[t.ID] = t
+	}
+	uc := usecase.NewEventUsecase(&noopTxMgr{}, eventRepo, tierRepo, &fakeStaffRepo{}, &fakeAuditRepo{}, &fakeOutboxRepo{})
+	app.Use(func(c *fiber.Ctx) error {
+		middleware.SetActor(c, middleware.Actor{UserID: 1, Role: model.RoleAdmin})
+		return c.Next()
+	})
+	service.NewEventService(uc, []byte("test-secret-at-least-32-bytes-long!")).Register(app.Group("/api/v1"), passGuards)
+	return app, eventRepo, tierRepo
+}
+
+func publishApp(event *model.Event, tiers ...*model.TicketTier) *fiber.App {
+	app, _, _ := lifecycleApp(event, tiers...)
+	return app
+}
+
+func draftEvent(saleClose, starts time.Time) *model.Event {
+	return &model.Event{
+		ID: 1, OrganizerID: 10, Status: model.EventStatusDraft, SaleControl: model.SaleControlEnabled, Version: 1,
+		VenueCapacity: 100, SaleOpenAt: saleClose.Add(-time.Hour), SaleCloseAt: saleClose, StartsAt: starts, EndsAt: starts.Add(2 * time.Hour),
+	}
+}
+
+func publishStatus(t *testing.T, app *fiber.App) (int, string) {
+	t.Helper()
+	resp, body := postJSON(t, app, "/api/v1/events/1/publish", `{}`, nil)
+	return resp.StatusCode, string(body)
+}
+
+func TestPublishRejectsSaleCloseTooCloseToEventStart(t *testing.T) {
+	now := time.Now().UTC()
+	// hold 10 menit + grace 2 menit = 12 menit: penjualan tutup 5 menit sebelum konser tidak memberi waktu checkout
+	app := publishApp(draftEvent(now.Add(time.Hour), now.Add(time.Hour+5*time.Minute)), &model.TicketTier{ID: 1, EventID: 1, PriceAmount: 1000, Quota: 10})
+
+	if code, body := publishStatus(t, app); code != http.StatusUnprocessableEntity || !strings.Contains(body, "sale_close_at") {
+		t.Errorf("= %d %s; want 422 dengan field sale_close_at", code, body)
+	}
+}
+
+func TestPublishRejectsSaleWindowAlreadyClosed(t *testing.T) {
+	now := time.Now().UTC()
+	app := publishApp(draftEvent(now.Add(-time.Minute), now.Add(48*time.Hour)), &model.TicketTier{ID: 1, EventID: 1, PriceAmount: 1000, Quota: 10})
+
+	if code, body := publishStatus(t, app); code != http.StatusUnprocessableEntity || !strings.Contains(body, "sale_close_at") {
+		t.Errorf("= %d %s; want 422 dengan field sale_close_at", code, body)
+	}
+}
+
+func TestPublishRejectsEventWithZeroTotalQuota(t *testing.T) {
+	now := time.Now().UTC()
+	app := publishApp(draftEvent(now.Add(time.Hour), now.Add(48*time.Hour)), &model.TicketTier{ID: 1, EventID: 1, PriceAmount: 1000, Quota: 0})
+
+	if code, _ := publishStatus(t, app); code != http.StatusUnprocessableEntity {
+		t.Errorf("kuota total 0 = %d; want 422", code)
+	}
+}
+
+func TestPublishAcceptsSellableEventWithRoomForCheckout(t *testing.T) {
+	now := time.Now().UTC()
+	app := publishApp(draftEvent(now.Add(time.Hour), now.Add(48*time.Hour)), &model.TicketTier{ID: 1, EventID: 1, PriceAmount: 1000, Quota: 10})
+
+	if code, body := publishStatus(t, app); code >= 300 {
+		t.Errorf("= %d %s; want sukses", code, body)
+	}
+}
+
+func TestSaleControlTransitionToCurrentStateIsIdempotent(t *testing.T) {
+	event := publishedEvent()
+	app, _, _ := lifecycleApp(event)
+
+	for _, step := range []struct {
+		path string
+		want int
+	}{
+		{"pause", 200}, {"pause", 200}, // retry setelah timeout tidak boleh 409
+		{"resume", 200}, {"resume", 200},
+		{"close", 200}, {"close", 200},
+		{"resume", 409}, // CLOSED tetap terminal
+	} {
+		resp, body := postJSON(t, app, "/api/v1/events/1/"+step.path, `{}`, nil)
+		if resp.StatusCode != step.want {
+			t.Errorf("%s = %d (%s); want %d", step.path, resp.StatusCode, body, step.want)
+		}
+	}
+}
+
+func TestDraftEventMaxTicketsPerUserCanBeCorrected(t *testing.T) {
+	app, events, _ := lifecycleApp(draftEvent(time.Now().Add(time.Hour), time.Now().Add(48*time.Hour)))
+	events.events[1].MaxTicketsPerUser = 4
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/events/1", strings.NewReader(`{"max_tickets_per_user":6,"version":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	if resp, body := doRequest(t, app, req); resp.StatusCode != http.StatusOK || events.events[1].MaxTicketsPerUser != 6 {
+		t.Errorf("= %d %s max=%d; want 200 dan 6", resp.StatusCode, body, events.events[1].MaxTicketsPerUser)
+	}
+
+	req = httptest.NewRequest(http.MethodPatch, "/api/v1/events/1", strings.NewReader(`{"max_tickets_per_user":11,"version":2}`))
+	req.Header.Set("Content-Type", "application/json")
+	if resp, _ := doRequest(t, app, req); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("max 11 = %d; want 422 (CHECK database 1..10)", resp.StatusCode)
+	}
+}
+
+func TestDraftEventCanBeArchivedButPublishedCannot(t *testing.T) {
+	draft := draftEvent(time.Now().Add(time.Hour), time.Now().Add(48*time.Hour))
+	app, _, _ := lifecycleApp(draft)
+	if resp, body := postJSON(t, app, "/api/v1/events/1/archive", `{}`, nil); resp.StatusCode != 200 || draft.Status != model.EventStatusArchived {
+		t.Errorf("= %d %s status=%s; want 200 ARCHIVED", resp.StatusCode, body, draft.Status)
+	}
+
+	app, _, _ = lifecycleApp(publishedEvent())
+	if resp, _ := postJSON(t, app, "/api/v1/events/1/archive", `{}`, nil); resp.StatusCode != http.StatusConflict {
+		t.Errorf("arsip event terbit = %d; want 409", resp.StatusCode)
+	}
+}
+
+func TestDraftTierCanBeDeletedOnlyBeforePublish(t *testing.T) {
+	tier := &model.TicketTier{ID: 7, EventID: 1, Code: "TYPO", PriceAmount: 1000, Quota: 5}
+	app, _, tiers := lifecycleApp(draftEvent(time.Now().Add(time.Hour), time.Now().Add(48*time.Hour)), tier)
+
+	del := func(id string) int {
+		resp, _ := doRequest(t, app, httptest.NewRequest(http.MethodDelete, "/api/v1/tiers/"+id, nil))
+		return resp.StatusCode
+	}
+	if got := del("7"); got != 200 || len(tiers.tiers) != 0 {
+		t.Errorf("hapus tier draft = %d sisa=%d; want 200 dan 0", got, len(tiers.tiers))
+	}
+	if got := del("7"); got != http.StatusNotFound {
+		t.Errorf("hapus ulang = %d; want 404", got)
+	}
+
+	published := publishedEvent()
+	app, _, _ = lifecycleApp(published, &model.TicketTier{ID: 8, EventID: 1, Quota: 5})
+	if resp, _ := doRequest(t, app, httptest.NewRequest(http.MethodDelete, "/api/v1/tiers/8", nil)); resp.StatusCode != http.StatusConflict {
+		t.Errorf("hapus tier event terbit = %d; want 409", resp.StatusCode)
 	}
 }
