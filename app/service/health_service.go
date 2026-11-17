@@ -62,8 +62,9 @@ func (h *HealthService) Ready(c *fiber.Ctx) error {
 	}
 
 	if !ready {
-		payload["status"] = "degraded"
-		return helper.JSON(c, fiber.StatusServiceUnavailable, payload)
+		// Envelope error agar client cukup bercabang pada status HTTP dan error.code.
+		// error.fields memuat status tiap dependency, contoh {"mongodb": "down"}.
+		return helper.Unavailable("DEPENDENCY_UNAVAILABLE", "Sebagian dependency tidak tersedia.").WithFields(results)
 	}
 
 	return helper.OK(c, payload)

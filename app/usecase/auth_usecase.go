@@ -341,3 +341,59 @@ func (a *AuthUsecase) Logout(ctx context.Context, raw string) error {
 		return a.users.RevokeRefreshFamily(ctx, db, current.FamilyID)
 	})
 }
+
+// ErrInvalidAccessToken menandakan access token tidak sah: tanda tangan salah, akun tidak aktif,
+// atau auth_version sudah berubah. Service memetakannya ke 401.
+var ErrInvalidAccessToken = errors.New("access token tidak valid")
+
+// AccessIdentity adalah identitas aktor hasil verifikasi access token.
+type AccessIdentity struct {
+	UserID int64
+	Role   string
+}
+
+// VerifyAccess memeriksa JWT lalu memastikan akun masih aktif dan auth_version belum berubah.
+// Satu query baca tanpa transaksi. Permission tidak dimuat: otorisasi memakai role dan ownership (ADR-08).
+// Gangguan database dikembalikan apa adanya agar tidak tersamar sebagai 401.
+func (a *AuthUsecase) VerifyAccess(ctx context.Context, raw string) (AccessIdentity, error) {
+	claims, err := a.tokens.ParseAccess(raw)
+	if err != nil {
+		return AccessIdentity{}, ErrInvalidAccessToken
+	}
+
+	var identity AccessIdentity
+	err = a.tx.WithRead(ctx, func(ctx context.Context, db repository.DBTX) error {
+		user, err := a.users.FindByID(ctx, db, claims.UserID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrInvalidAccessToken
+		}
+		if err != nil {
+			return err
+		}
+		if model.LoginBlockReason(user.Status) != nil || user.AuthVersion != claims.AuthVersion {
+			return ErrInvalidAccessToken
+		}
+		identity = AccessIdentity{UserID: user.ID, Role: user.RoleName}
+		return nil
+	})
+	return identity, err
+}
+
+// Profile mengembalikan profil milik user yang sedang login.
+func (a *AuthUsecase) Profile(ctx context.Context, userID int64) (model.ProfileResponse, error) {
+	var user model.User
+	err := a.tx.WithTxOnce(ctx, func(ctx context.Context, db repository.DBTX) error {
+		var err error
+		user, err = a.users.FindByID(ctx, db, userID)
+		return err
+	})
+	if err != nil {
+		return model.ProfileResponse{}, err
+	}
+	return model.ProfileResponse{
+		ID:       user.ID,
+		Username: user.Username,
+		Email:    user.Email,
+		Role:     user.RoleName,
+	}, nil
+}

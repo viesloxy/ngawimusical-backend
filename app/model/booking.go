@@ -138,9 +138,9 @@ func (r IdempotencyRecord) IsCompleted() bool {
 
 // CreateBookingRequest adalah DTO untuk membuat booking baru.
 type CreateBookingRequest struct {
-	EventID  string `json:"event_id" validate:"required"`
-	TierID   string `json:"tier_id" validate:"required"`
-	Quantity int    `json:"quantity" validate:"required,gte=1,lte=4"`
+	EventID  int64 `json:"event_id" validate:"required,gte=1"`
+	TierID   int64 `json:"tier_id" validate:"required,gte=1"`
+	Quantity int   `json:"quantity" validate:"required,gte=1,lte=4"`
 }
 
 // SwapTierRequest adalah DTO untuk menukar tier booking.

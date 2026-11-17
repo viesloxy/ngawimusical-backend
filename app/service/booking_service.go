@@ -58,15 +58,7 @@ func (s *BookingService) CreateHold(c *fiber.Ctx) error {
 		return err
 	}
 
-	eventID, err := strconv.ParseInt(req.EventID, 10, 64)
-	if err != nil {
-		return helper.NewValidationError(map[string]string{"event_id": "Event ID tidak valid."})
-	}
-
-	tierID, err := strconv.ParseInt(req.TierID, 10, 64)
-	if err != nil {
-		return helper.NewValidationError(map[string]string{"tier_id": "Tier ID tidak valid."})
-	}
+	eventID, tierID := req.EventID, req.TierID
 
 	requestID := helper.RequestID(c)
 
@@ -181,7 +173,12 @@ func (s *BookingService) CancelHold(c *fiber.Ctx) error {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Reservasi berhasil dibatalkan."})
+	// Booking dibaca ulang agar client menerima status terbaru, baik pada request pertama maupun replay.
+	booking, err := s.uc.GetBooking(c.UserContext(), bookingID, actor.UserID, actor.Role)
+	if err != nil {
+		return err
+	}
+	return helper.OK(c, booking)
 }
 
 // idempotencyKey membaca header Idempotency-Key (wajib, 16 sampai 128 karakter).

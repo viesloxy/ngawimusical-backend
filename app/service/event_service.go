@@ -269,7 +269,7 @@ func (s *EventService) PublishEvent(c *fiber.Ctx) error {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Event berhasil dipublikasikan."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // PauseSale menangani POST /api/v1/events/:id/pause.
@@ -289,7 +289,7 @@ func (s *EventService) PauseSale(c *fiber.Ctx) error {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Penjualan dijeda."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // ResumeSale menangani POST /api/v1/events/:id/resume.
@@ -309,7 +309,7 @@ func (s *EventService) ResumeSale(c *fiber.Ctx) error {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Penjualan dilanjutkan."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // CloseSale menangani POST /api/v1/events/:id/close.
@@ -329,7 +329,7 @@ func (s *EventService) CloseSale(c *fiber.Ctx) error {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Penjualan ditutup."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // CancelEvent menangani POST /api/v1/events/:id/cancel.
@@ -362,7 +362,7 @@ func (s *EventService) CancelEvent(c *fiber.Ctx) error {
 		return err
 	}
 
-	return helper.Accepted(c, fiber.Map{"message": "Pembatalan event diterima."})
+	return s.respondEvent(c, fiber.StatusAccepted, eventID)
 }
 
 // CompleteEvent menangani POST /api/v1/events/:id/complete.
@@ -382,7 +382,7 @@ func (s *EventService) CompleteEvent(c *fiber.Ctx) error {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Event ditandai selesai."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // toEventListResponse mengonversi entity Event ke DTO daftar.
@@ -419,6 +419,16 @@ func toTierResponse(t model.TicketTier) model.TierResponse {
 	}
 }
 
+// respondEvent membaca ulang event setelah aksi sukses, agar client langsung menerima state terbaru
+// (status, sale_control, version) tanpa GET tambahan.
+func (s *EventService) respondEvent(c *fiber.Ctx, status int, eventID int64) error {
+	event, err := s.uc.GetEvent(c.UserContext(), eventID)
+	if err != nil {
+		return err
+	}
+	return helper.JSON(c, status, event)
+}
+
 func asActor(a middleware.Actor) usecase.Actor {
 	return usecase.Actor{ID: a.UserID, Role: a.Role}
 }
@@ -436,7 +446,7 @@ func (s *EventService) ArchiveEvent(c *fiber.Ctx) error {
 	if err := s.uc.ArchiveEvent(c.UserContext(), eventID, asActor(actor), helper.RequestID(c)); err != nil {
 		return err
 	}
-	return helper.OK(c, fiber.Map{"message": "Event diarsipkan."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // DeleteTier menangani DELETE /api/v1/tiers/:id.
@@ -452,5 +462,5 @@ func (s *EventService) DeleteTier(c *fiber.Ctx) error {
 	if err := s.uc.DeleteTier(c.UserContext(), tierID, asActor(actor), helper.RequestID(c)); err != nil {
 		return err
 	}
-	return helper.OK(c, fiber.Map{"message": "Tier dihapus."})
+	return helper.NoContent(c)
 }

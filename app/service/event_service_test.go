@@ -597,8 +597,8 @@ func TestDraftEventMaxTicketsPerUserCanBeCorrected(t *testing.T) {
 func TestDraftEventCanBeArchivedButPublishedCannot(t *testing.T) {
 	draft := draftEvent(time.Now().Add(time.Hour), time.Now().Add(48*time.Hour))
 	app, _, _ := lifecycleApp(draft)
-	if resp, body := postJSON(t, app, "/api/v1/events/1/archive", `{}`, nil); resp.StatusCode != 200 || draft.Status != model.EventStatusArchived {
-		t.Errorf("= %d %s status=%s; want 200 ARCHIVED", resp.StatusCode, body, draft.Status)
+	if resp, body := postJSON(t, app, "/api/v1/events/1/archive", `{}`, nil); resp.StatusCode != 200 || draft.Status != model.EventStatusArchived || !strings.Contains(string(body), `"status":"ARCHIVED"`) {
+		t.Errorf("= %d %s status=%s; want 200 dengan EventDetail berstatus ARCHIVED", resp.StatusCode, body, draft.Status)
 	}
 
 	app, _, _ = lifecycleApp(publishedEvent())
@@ -615,8 +615,8 @@ func TestDraftTierCanBeDeletedOnlyBeforePublish(t *testing.T) {
 		resp, _ := doRequest(t, app, httptest.NewRequest(http.MethodDelete, "/api/v1/tiers/"+id, nil))
 		return resp.StatusCode
 	}
-	if got := del("7"); got != 200 || len(tiers.tiers) != 0 {
-		t.Errorf("hapus tier draft = %d sisa=%d; want 200 dan 0", got, len(tiers.tiers))
+	if got := del("7"); got != http.StatusNoContent || len(tiers.tiers) != 0 {
+		t.Errorf("hapus tier draft = %d sisa=%d; want 204 dan 0", got, len(tiers.tiers))
 	}
 	if got := del("7"); got != http.StatusNotFound {
 		t.Errorf("hapus ulang = %d; want 404", got)

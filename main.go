@@ -122,7 +122,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("siapkan usecase auth: %w", err)
 	}
-	authService := service.NewAuthService(authUsecase, userRepo, txManager, tokens, limiter, registerLimiter)
+	authService := service.NewAuthService(authUsecase, limiter, registerLimiter)
 
 	eventRepo := repository.NewPostgresEventRepository(pool)
 	tierRepo := repository.NewPostgresTicketTierRepository(pool)

@@ -49,9 +49,6 @@ func TestRegisterRoutes(t *testing.T) {
 
 	authService := service.NewAuthService(
 		authUsecase,
-		repository.NewUserRepository(),
-		tx,
-		tokens,
 		middleware.NewMemoryLimiter(5, time.Minute),
 		middleware.NewMemoryLimiter(5, time.Minute),
 	)

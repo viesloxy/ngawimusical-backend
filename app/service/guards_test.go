@@ -97,7 +97,7 @@ func TestBusinessConflictsUseSpecificErrorCodes(t *testing.T) {
 	st := newBookingStack()
 	ev := openEventWithTier(st.events, st.tiers)
 	ev.SaleControl = model.SaleControlPaused
-	code, ec := codeOf(t, st.app, http.MethodPost, "/api/v1/bookings", `{"event_id":"1","tier_id":"1","quantity":1}`,
+	code, ec := codeOf(t, st.app, http.MethodPost, "/api/v1/bookings", `{"event_id":1,"tier_id":1,"quantity":1}`,
 		map[string]string{"Idempotency-Key": "specific-code-key-0001"})
 	if code != 409 || ec != "SALE_NOT_ACTIVE" {
 		t.Errorf("hold saat dijeda = %d %s; want 409 SALE_NOT_ACTIVE", code, ec)

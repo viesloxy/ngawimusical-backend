@@ -2,13 +2,15 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"github.com/viesloxy/ngawimusical-backend/app/usecase"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/viesloxy/ngawimusical-backend/app/usecase"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -348,7 +350,7 @@ func TestBookingService_CreateHold_Success(t *testing.T) {
 		HeldCount:   0,
 	}
 
-	payload := `{"event_id":"1","tier_id":"1","quantity":2}`
+	payload := `{"event_id":1,"tier_id":1,"quantity":2}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/bookings", strings.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "random-idempotency-key-12345")
@@ -396,7 +398,7 @@ func TestBookingService_CreateHold_SoldOut(t *testing.T) {
 		HeldCount: 1, // stok habis
 	}
 
-	payload := `{"event_id":"1","tier_id":"1","quantity":1}`
+	payload := `{"event_id":1,"tier_id":1,"quantity":1}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/bookings", strings.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "random-idempotency-key-soldout")
@@ -463,7 +465,7 @@ func openEventWithTier(eventRepo *fakeEventRepo, tierRepo *fakeTierRepo) *model.
 
 func postHold(t *testing.T, app *fiber.App, user, key string) int {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/bookings", strings.NewReader(`{"event_id":"1","tier_id":"1","quantity":1}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/bookings", strings.NewReader(`{"event_id":1,"tier_id":1,"quantity":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", key)
 	req.Header.Set("X-Test-User", user)
@@ -527,6 +529,29 @@ func TestCancelHoldRetryWithSameKeyReturnsSameResult(t *testing.T) {
 	}
 	if tierRepo.tiers[1].HeldCount != 0 {
 		t.Errorf("held_count = %d; stok tidak boleh dilepas dua kali", tierRepo.tiers[1].HeldCount)
+	}
+}
+
+func TestCancelHoldReturnsCancelledBooking(t *testing.T) {
+	app, eventRepo, tierRepo, bookingRepo := setupBookingTestApp()
+	eventRepo.events[1] = &model.Event{ID: 1, Status: model.EventStatusPublished}
+	tierRepo.tiers[1] = &model.TicketTier{ID: 1, HeldCount: 1}
+	bookingRepo.bookings[1] = &model.Booking{ID: 1, UserID: 1, EventID: 1, TierID: 1, Quantity: 1, Status: model.BookingStatusHeld}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/bookings/1/cancel", nil)
+	req.Header.Set("Idempotency-Key", "cancel-key-0000000003")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("request gagal: %v", err)
+	}
+	var body struct {
+		Data model.BookingResponse `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || body.Data.ID != 1 || body.Data.Status != model.BookingStatusCancelled {
+		t.Errorf("= %d %+v; want 200 dengan booking 1 berstatus CANCELLED", resp.StatusCode, body.Data)
 	}
 }
 

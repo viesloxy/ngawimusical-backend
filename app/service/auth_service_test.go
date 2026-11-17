@@ -44,7 +44,7 @@ func newAuthApp(t *testing.T, limiter middleware.Limiter) *fiber.App {
 	}
 
 	app := fiber.New(fiber.Config{ErrorHandler: helper.ErrorHandler})
-	service.NewAuthService(uc, repo, testfake.Tx{}, tokens, limiter, limiter).Register(app.Group("/api/v1"))
+	service.NewAuthService(uc, limiter, limiter).Register(app.Group("/api/v1"))
 	return app
 }
 
@@ -260,7 +260,7 @@ func loggedInApp(t *testing.T) (*fiber.App, *flakyUsers, string) {
 	}
 	limiter := middleware.NewMemoryLimiter(50, time.Minute)
 	app := fiber.New(fiber.Config{ErrorHandler: helper.ErrorHandler})
-	service.NewAuthService(uc, repo, testfake.Tx{}, tokens, limiter, limiter).Register(app.Group("/api/v1"))
+	service.NewAuthService(uc, limiter, limiter).Register(app.Group("/api/v1"))
 
 	postJSON(t, app, "/api/v1/auth/register", testRegisterBody, nil)
 	_, body := postJSON(t, app, "/api/v1/auth/login", `{"email":"a@example.com","password":"rahasia123"}`, nil)
