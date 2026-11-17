@@ -8,8 +8,8 @@ import (
 
 	"github.com/viesloxy/ngawimusical-backend/app/model"
 	"github.com/viesloxy/ngawimusical-backend/app/repository"
+	"github.com/viesloxy/ngawimusical-backend/app/repository/testfake"
 	"github.com/viesloxy/ngawimusical-backend/app/usecase"
-	"github.com/viesloxy/ngawimusical-backend/internal/testfake"
 )
 
 type fakeOutbox struct {

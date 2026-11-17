@@ -3,7 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
-	"github.com/viesloxy/ngawimusical-backend/internal/testfake"
+	"github.com/viesloxy/ngawimusical-backend/app/repository/testfake"
 	"net/http"
 	"testing"
 	"time"

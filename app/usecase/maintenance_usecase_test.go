@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/viesloxy/ngawimusical-backend/app/repository"
+	"github.com/viesloxy/ngawimusical-backend/app/repository/testfake"
 	"github.com/viesloxy/ngawimusical-backend/app/usecase"
-	"github.com/viesloxy/ngawimusical-backend/internal/testfake"
 )
 
 type fakePurger struct{ batches []repository.PurgeResult }
