@@ -27,6 +27,11 @@ type BookingRepository interface {
 	UpdateStatus(ctx context.Context, tx DBTX, id int64, status string, version int) error
 	FindActiveByUserAndEvent(ctx context.Context, tx DBTX, userID int64, eventID int64) (*model.Booking, error)
 	ListDueRelease(ctx context.Context, tx DBTX, now time.Time, limit int) ([]model.Booking, error)
+	// GetDueForUpdate mengunci booking aktif yang sudah melewati release_at menurut jam database.
+	// Mengembalikan ErrNotFound bila booking tidak ada, sudah tidak aktif, atau belum jatuh tempo.
+	GetDueForUpdate(ctx context.Context, tx DBTX, id int64) (*model.Booking, error)
+	// ListActiveOfCancelledEvents mengembalikan booking HELD/PAYMENT_PENDING milik event yang sudah CANCELLED.
+	ListActiveOfCancelledEvents(ctx context.Context, tx DBTX, limit int) ([]model.Booking, error)
 	ListActiveByEventID(ctx context.Context, tx DBTX, eventID int64) ([]model.Booking, error)
 	ListConfirmedByEventID(ctx context.Context, tx DBTX, eventID int64) ([]model.Booking, error)
 }
@@ -55,57 +60,6 @@ type BookingChangeRepository interface {
 // AdmissionRedemptionRepository menyediakan akses data untuk penggunaan admission pass.
 type AdmissionRedemptionRepository interface {
 	Create(ctx context.Context, tx DBTX, redemption *model.AdmissionRedemption) error
-}
-
-// PaymentAttemptRepository menyediakan akses data untuk payment attempt.
-type PaymentAttemptRepository interface {
-	Create(ctx context.Context, tx DBTX, attempt *model.PaymentAttempt) error
-	GetByID(ctx context.Context, tx DBTX, id int64) (*model.PaymentAttempt, error)
-	GetByBookingID(ctx context.Context, tx DBTX, bookingID int64) (*model.PaymentAttempt, error)
-	GetByMerchantOrderID(ctx context.Context, tx DBTX, orderID string) (*model.PaymentAttempt, error)
-	Update(ctx context.Context, tx DBTX, attempt *model.PaymentAttempt) error
-	ListPendingReconciliation(ctx context.Context, tx DBTX, limit int) ([]model.PaymentAttempt, error)
-}
-
-// PaymentInboxRepository menyediakan akses data untuk payment webhook inbox.
-type PaymentInboxRepository interface {
-	Upsert(ctx context.Context, tx DBTX, inbox *model.PaymentInbox) (bool, error)
-	ClaimBatch(ctx context.Context, tx DBTX, leaseUntil time.Time, limit int) ([]model.PaymentInbox, error)
-	MarkDone(ctx context.Context, tx DBTX, id int64) error
-	MarkFailed(ctx context.Context, tx DBTX, id int64, err string, retryAt time.Time) error
-}
-
-// RefundRepository menyediakan akses data untuk refund.
-type RefundRepository interface {
-	Create(ctx context.Context, tx DBTX, refund *model.Refund) error
-	GetByID(ctx context.Context, tx DBTX, id int64) (*model.Refund, error)
-	GetByCaseKey(ctx context.Context, tx DBTX, caseKey string) (*model.Refund, error)
-	Update(ctx context.Context, tx DBTX, refund *model.Refund) error
-	ListPending(ctx context.Context, tx DBTX, limit int) ([]model.Refund, error)
-}
-
-// TicketRepository menyediakan akses data untuk tiket.
-type TicketRepository interface {
-	CreateBatch(ctx context.Context, tx DBTX, tickets []model.Ticket) error
-	GetByTokenHash(ctx context.Context, tx DBTX, tokenHash string) (*model.Ticket, error)
-	GetByIDForUpdate(ctx context.Context, tx DBTX, id int64) (*model.Ticket, error)
-	ListByBookingID(ctx context.Context, tx DBTX, bookingID int64) ([]model.Ticket, error)
-	UpdateStatus(ctx context.Context, tx DBTX, id int64, status string) error
-	CheckIn(ctx context.Context, tx DBTX, id int64) (bool, error)
-	VoidByBookingID(ctx context.Context, tx DBTX, bookingID int64) (int, error)
-}
-
-// CheckInRepository menyediakan akses data untuk check-in.
-type CheckInRepository interface {
-	Create(ctx context.Context, tx DBTX, checkIn *model.CheckIn) error
-	GetByTicketID(ctx context.Context, tx DBTX, ticketID int64) (*model.CheckIn, error)
-}
-
-// OperationalExceptionRepository menyediakan akses data untuk kasus operasional.
-type OperationalExceptionRepository interface {
-	Create(ctx context.Context, tx DBTX, exception *model.OperationalException) error
-	GetByCaseKey(ctx context.Context, tx DBTX, caseKey string) (*model.OperationalException, error)
-	Update(ctx context.Context, tx DBTX, exception *model.OperationalException) error
 }
 
 // ==========================================
@@ -376,6 +330,64 @@ func (r *PostgresBookingRepository) FindActiveByUserAndEvent(ctx context.Context
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("find active booking: %w", err)
+	}
+	return &b, nil
+}
+
+func (r *PostgresBookingRepository) ListActiveOfCancelledEvents(ctx context.Context, tx DBTX, limit int) ([]model.Booking, error) {
+	query := `
+		SELECT b.id, b.booking_code, b.user_id, b.event_id, b.tier_id, b.quantity, b.status,
+		       b.unit_price_amount, b.unit_fee_amount, b.total_amount, b.currency,
+		       b.expires_at, b.release_at, b.first_confirmed_at, b.swap_count, b.version, b.created_at, b.updated_at
+		FROM bookings b
+		JOIN events e ON e.id = b.event_id
+		WHERE e.status = 'CANCELLED' AND b.status IN ('HELD', 'PAYMENT_PENDING')
+		ORDER BY b.id
+		LIMIT $1`
+
+	rows, err := r.executor(tx).Query(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list booking event batal: %w", err)
+	}
+	defer rows.Close()
+
+	var list []model.Booking
+	for rows.Next() {
+		var b model.Booking
+		if err := rows.Scan(
+			&b.ID, &b.BookingCode, &b.UserID, &b.EventID, &b.TierID, &b.Quantity, &b.Status,
+			&b.UnitPriceAmount, &b.UnitFeeAmount, &b.TotalAmount, &b.Currency,
+			&b.ExpiresAt, &b.ReleaseAt, &b.FirstConfirmedAt, &b.SwapCount, &b.Version,
+			&b.CreatedAt, &b.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan booking event batal: %w", err)
+		}
+		list = append(list, b)
+	}
+	return list, rows.Err()
+}
+
+func (r *PostgresBookingRepository) GetDueForUpdate(ctx context.Context, tx DBTX, id int64) (*model.Booking, error) {
+	query := `
+		SELECT id, booking_code, user_id, event_id, tier_id, quantity, status,
+		       unit_price_amount, unit_fee_amount, total_amount, currency,
+		       expires_at, release_at, first_confirmed_at, swap_count, version, created_at, updated_at
+		FROM bookings
+		WHERE id = $1 AND status IN ('HELD', 'PAYMENT_PENDING') AND release_at <= clock_timestamp()
+		FOR UPDATE`
+
+	var b model.Booking
+	err := r.executor(tx).QueryRow(ctx, query, id).Scan(
+		&b.ID, &b.BookingCode, &b.UserID, &b.EventID, &b.TierID, &b.Quantity, &b.Status,
+		&b.UnitPriceAmount, &b.UnitFeeAmount, &b.TotalAmount, &b.Currency,
+		&b.ExpiresAt, &b.ReleaseAt, &b.FirstConfirmedAt, &b.SwapCount, &b.Version,
+		&b.CreatedAt, &b.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("get due booking for update: %w", err)
 	}
 	return &b, nil
 }

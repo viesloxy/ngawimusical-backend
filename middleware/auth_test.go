@@ -2,7 +2,6 @@ package middleware_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -18,7 +17,7 @@ func newProtectedApp(actor middleware.Actor, verifyErr error) *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: helper.ErrorHandler})
 	verify := func(_ context.Context, raw string) (middleware.Actor, error) {
 		if raw != "token-valid" || verifyErr != nil {
-			return middleware.Actor{}, errors.New("token ditolak")
+			return middleware.Actor{}, middleware.ErrInvalidToken
 		}
 		return actor, nil
 	}
@@ -67,5 +66,20 @@ func TestRequirePermissionAllowsMatchingScope(t *testing.T) {
 
 	if got := statusFor(t, app, "Bearer token-valid"); got != http.StatusOK {
 		t.Fatalf("permission sesuai harus 200, dapat %d", got)
+	}
+}
+
+func TestRequireAuthPassesInfrastructureErrorsThrough(t *testing.T) {
+	outage := helper.Unavailable("SYSTEM_BUSY", "sibuk")
+	app := fiber.New(fiber.Config{ErrorHandler: helper.ErrorHandler})
+	app.Get("/", middleware.RequireAuth(func(context.Context, string) (middleware.Actor, error) {
+		return middleware.Actor{}, outage
+	}), func(c *fiber.Ctx) error { return c.SendStatus(200) })
+
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("Authorization", "Bearer abc")
+	resp, _ := app.Test(req)
+	if resp.StatusCode != 503 {
+		t.Errorf("gangguan sistem = %d; want 503, bukan 401", resp.StatusCode)
 	}
 }

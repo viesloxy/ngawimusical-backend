@@ -10,6 +10,14 @@ import (
 	"github.com/viesloxy/ngawimusical-backend/app/model"
 )
 
+// EventStaffRepository menyediakan akses data untuk penugasan petugas.
+type EventStaffRepository interface {
+	Create(ctx context.Context, tx DBTX, staff *model.EventStaff) error
+	GetByEventAndUser(ctx context.Context, tx DBTX, eventID int64, userID int64) (*model.EventStaff, error)
+	ListByEventID(ctx context.Context, tx DBTX, eventID int64) ([]model.EventStaff, error)
+	IsStaffAssigned(ctx context.Context, tx DBTX, eventID int64, userID int64, staffRole string) (bool, error)
+}
+
 // PostgresEventStaffRepository adalah implementasi EventStaffRepository untuk PostgreSQL.
 type PostgresEventStaffRepository struct {
 	db DBTX

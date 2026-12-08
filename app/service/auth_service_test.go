@@ -2,10 +2,11 @@ package service_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/viesloxy/ngawimusical-backend/app/repository/testfake"
 	"github.com/viesloxy/ngawimusical-backend/app/usecase"
-	"github.com/viesloxy/ngawimusical-backend/internal/testfake"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/viesloxy/ngawimusical-backend/app/model"
+	"github.com/viesloxy/ngawimusical-backend/app/repository"
 	"github.com/viesloxy/ngawimusical-backend/app/service"
 	"github.com/viesloxy/ngawimusical-backend/helper"
 	"github.com/viesloxy/ngawimusical-backend/middleware"
@@ -41,7 +44,7 @@ func newAuthApp(t *testing.T, limiter middleware.Limiter) *fiber.App {
 	}
 
 	app := fiber.New(fiber.Config{ErrorHandler: helper.ErrorHandler})
-	service.NewAuthService(uc, repo, testfake.Tx{}, tokens, limiter, limiter).Register(app.Group("/api/v1"))
+	service.NewAuthService(uc, limiter, limiter).Register(app.Group("/api/v1"))
 	return app
 }
 
@@ -221,5 +224,88 @@ func TestRegisterOverLimitReturns429(t *testing.T) {
 	resp, respBody := postJSON(t, app, "/api/v1/auth/register", body, nil)
 	if resp.StatusCode != http.StatusTooManyRequests || errorCode(t, respBody) != "RATE_LIMITED" {
 		t.Fatalf("register ke-6 harus 429 RATE_LIMITED, dapat %d: %s", resp.StatusCode, respBody)
+	}
+}
+
+// flakyUsers membungkus repo dalam memori: bisa dibuat gagal dan menghitung pembacaan permission.
+type flakyUsers struct {
+	*testfake.UserRepo
+	findErr   error
+	permCalls int
+}
+
+func (f *flakyUsers) FindByID(ctx context.Context, db repository.DBTX, id int64) (model.User, error) {
+	if f.findErr != nil {
+		return model.User{}, f.findErr
+	}
+	return f.UserRepo.FindByID(ctx, db, id)
+}
+
+func (f *flakyUsers) ListPermissions(ctx context.Context, db repository.DBTX, id int64) ([]string, error) {
+	f.permCalls++
+	return f.UserRepo.ListPermissions(ctx, db, id)
+}
+
+// loggedInApp mengembalikan app, repo pembungkus, dan access token milik user yang sudah login.
+func loggedInApp(t *testing.T) (*fiber.App, *flakyUsers, string) {
+	t.Helper()
+	repo := &flakyUsers{UserRepo: testfake.NewUserRepo()}
+	secret, _ := helper.NewRefreshToken()
+	tokens := helper.NewTokenIssuer(secret, "ngawimusical", "ngawimusical-api", 15*time.Minute)
+	uc, err := usecase.NewAuthUsecase(repo, testfake.Tx{}, tokens, usecase.AuthUsecaseConfig{
+		AccessTTL: 15 * time.Minute, RefreshTTL: 24 * time.Hour, BcryptCost: 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limiter := middleware.NewMemoryLimiter(50, time.Minute)
+	app := fiber.New(fiber.Config{ErrorHandler: helper.ErrorHandler})
+	service.NewAuthService(uc, limiter, limiter).Register(app.Group("/api/v1"))
+
+	postJSON(t, app, "/api/v1/auth/register", testRegisterBody, nil)
+	_, body := postJSON(t, app, "/api/v1/auth/login", `{"email":"a@example.com","password":"rahasia123"}`, nil)
+	var session struct {
+		Data struct {
+			AccessToken string `json:"access_token"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(body, &session)
+	return app, repo, session.Data.AccessToken
+}
+
+func getMe(t *testing.T, app *fiber.App, token string) *http.Response {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, _ := doRequest(t, app, req)
+	return resp
+}
+
+func TestAccessVerificationDoesNotLoadPermissionsOnEveryRequest(t *testing.T) {
+	app, repo, token := loggedInApp(t)
+
+	if resp := getMe(t, app, token); resp.StatusCode != http.StatusOK {
+		t.Fatalf("/me = %d; want 200", resp.StatusCode)
+	}
+	if repo.permCalls != 0 {
+		t.Errorf("ListPermissions dipanggil %d kali; permission tidak dipakai route mana pun", repo.permCalls)
+	}
+}
+
+func TestDatabaseOutageDuringTokenCheckIsNot401(t *testing.T) {
+	app, repo, token := loggedInApp(t)
+	repo.findErr = helper.Unavailable("SYSTEM_BUSY", "sibuk")
+
+	if resp := getMe(t, app, token); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("gangguan DB = %d; want 503 agar klien tidak mengira sesi habis", resp.StatusCode)
+	}
+}
+
+func TestDeletedUserWithValidTokenIs401(t *testing.T) {
+	app, repo, token := loggedInApp(t)
+	repo.Users = map[int64]model.User{}
+
+	if resp := getMe(t, app, token); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("user tidak ada = %d; want 401", resp.StatusCode)
 	}
 }

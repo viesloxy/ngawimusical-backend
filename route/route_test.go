@@ -25,6 +25,8 @@ func (noopTxManager) WithTxOnce(ctx context.Context, fn repository.TxFunc) error
 	return nil
 }
 
+func (noopTxManager) WithRead(ctx context.Context, fn repository.TxFunc) error { return nil }
+
 func TestRegisterRoutes(t *testing.T) {
 	app := fiber.New()
 	health := service.NewHealthService("test")
@@ -47,9 +49,6 @@ func TestRegisterRoutes(t *testing.T) {
 
 	authService := service.NewAuthService(
 		authUsecase,
-		repository.NewUserRepository(),
-		tx,
-		tokens,
 		middleware.NewMemoryLimiter(5, time.Minute),
 		middleware.NewMemoryLimiter(5, time.Minute),
 	)

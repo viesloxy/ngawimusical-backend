@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -75,6 +76,7 @@ type AuthConfig struct {
 	AccessTTL               time.Duration
 	RefreshTTL              time.Duration
 	AdmissionSecret         string
+	CursorSecret            string // HMAC cursor paginasi, terpisah dari secret JWT
 	AdmissionTTL            time.Duration
 	TicketTokenEncKey       string
 	BcryptCost              int
@@ -173,9 +175,6 @@ func Load() (Config, error) {
 	if cfg.DB.RetryMax, err = envInt("DB_RETRY_MAX", 2); err != nil {
 		errs = append(errs, err)
 	}
-	if cfg.DB.TxDeadline, err = envDuration("DB_TX_DEADLINE", 3*time.Second); err != nil {
-		errs = append(errs, err)
-	}
 
 	cfg.Redis = RedisConfig{
 		AdmissionAddr:     envString("REDIS_ADMISSION_ADDR", "127.0.0.1:6379"),
@@ -206,6 +205,7 @@ func Load() (Config, error) {
 		Audience:          envString("JWT_AUDIENCE", "ngawimusical-api"),
 		AccessSecret:      envString("JWT_ACCESS_SECRET", "development-access-secret-change-me"),
 		AdmissionSecret:   envString("ADMISSION_PASS_SECRET", "development-admission-secret-change-me"),
+		CursorSecret:      envString("CURSOR_SECRET", "development-cursor-secret-change-me"),
 		TicketTokenEncKey: envString("TICKET_TOKEN_ENC_KEY", "development-ticket-key-change-me"),
 	}
 	if cfg.Auth.AccessTTL, err = envDuration("JWT_ACCESS_TTL", 15*time.Minute); err != nil {
@@ -305,11 +305,73 @@ func Load() (Config, error) {
 	if cfg.Worker.PaymentReconcileEvery <= 0 {
 		errs = append(errs, fmt.Errorf("PAYMENT_RECONCILE_INTERVAL harus lebih dari 0"))
 	}
+	errs = append(errs, validateAuth(cfg)...)
+	if cfg.App.Env == "production" {
+		errs = append(errs, validateProduction(cfg)...)
+	}
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("konfigurasi tidak valid: %w", joinErrors(errs))
 	}
 
 	return cfg, nil
+}
+
+// validateAuth memeriksa rentang nilai yang salah di semua lingkungan: limit nol mengunci semua orang,
+// TTL nol membuat token mati seketika, dan cost bcrypt di luar rentang gagal atau melumpuhkan CPU.
+func validateAuth(cfg Config) []error {
+	var errs []error
+	a := cfg.Auth
+	if a.LoginRateLimitPerMin < 1 {
+		errs = append(errs, fmt.Errorf("LOGIN_RATE_LIMIT_PER_MINUTE harus minimal 1"))
+	}
+	if a.RegisterRateLimitPerMin < 1 {
+		errs = append(errs, fmt.Errorf("REGISTER_RATE_LIMIT_PER_MINUTE harus minimal 1"))
+	}
+	if a.AccessTTL <= 0 {
+		errs = append(errs, fmt.Errorf("JWT_ACCESS_TTL harus lebih dari 0"))
+	}
+	if a.RefreshTTL <= 0 {
+		errs = append(errs, fmt.Errorf("REFRESH_TOKEN_TTL harus lebih dari 0"))
+	}
+	if a.AdmissionTTL <= 0 {
+		errs = append(errs, fmt.Errorf("ADMISSION_PASS_TTL harus lebih dari 0"))
+	}
+	if a.BcryptCost < 4 || a.BcryptCost > 14 {
+		errs = append(errs, fmt.Errorf("BCRYPT_COST harus antara 4 dan 14"))
+	}
+	return errs
+}
+
+// validateProduction menolak nilai bawaan pengembangan dan konfigurasi tidak aman saat APP_ENV=production.
+func validateProduction(cfg Config) []error {
+	var errs []error
+	a := cfg.Auth
+
+	secrets := []struct{ name, value string }{
+		{"JWT_ACCESS_SECRET", a.AccessSecret},
+		{"ADMISSION_PASS_SECRET", a.AdmissionSecret},
+		{"CURSOR_SECRET", a.CursorSecret},
+	}
+	seen := map[string]string{}
+	for _, sec := range secrets {
+		if strings.HasPrefix(sec.value, "development-") || len(sec.value) < 32 {
+			errs = append(errs, fmt.Errorf("%s harus diisi nilai acak minimal 32 karakter, bukan bawaan pengembangan", sec.name))
+		}
+		if other, dup := seen[sec.value]; dup {
+			errs = append(errs, fmt.Errorf("%s dan %s harus berbeda: satu secret per tujuan", other, sec.name))
+		}
+		seen[sec.value] = sec.name
+	}
+	if len(a.TicketTokenEncKey) != 32 || strings.HasPrefix(a.TicketTokenEncKey, "development-") {
+		errs = append(errs, fmt.Errorf("TICKET_TOKEN_ENC_KEY harus tepat 32 byte dan bukan bawaan pengembangan"))
+	}
+	if cfg.DB.Password == "ngawimusical" || cfg.DB.Password == "" {
+		errs = append(errs, fmt.Errorf("DB_PASSWORD tidak boleh kosong atau bawaan pengembangan"))
+	}
+	if cfg.DB.SSLMode == "disable" {
+		errs = append(errs, fmt.Errorf("DB_SSLMODE tidak boleh disable di production"))
+	}
+	return errs
 }
 
 // DSN menghasilkan connection string PostgreSQL untuk pgx.

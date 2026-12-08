@@ -22,4 +22,6 @@ type TxFunc func(ctx context.Context, tx DBTX) error
 type TxManager interface {
 	WithTx(ctx context.Context, fn TxFunc) error
 	WithTxOnce(ctx context.Context, fn TxFunc) error
+	// WithRead menjalankan query baca tanpa transaksi (satu round trip, tanpa BEGIN/COMMIT).
+	WithRead(ctx context.Context, fn TxFunc) error
 }

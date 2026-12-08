@@ -3,12 +3,13 @@ package usecase_test
 import (
 	"context"
 	"errors"
-	"github.com/viesloxy/ngawimusical-backend/internal/testfake"
+	"github.com/viesloxy/ngawimusical-backend/app/repository/testfake"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/viesloxy/ngawimusical-backend/app/model"
+	"github.com/viesloxy/ngawimusical-backend/app/repository"
 	"github.com/viesloxy/ngawimusical-backend/app/usecase"
 	"github.com/viesloxy/ngawimusical-backend/helper"
 )
@@ -275,4 +276,56 @@ func registerAndLogin(t *testing.T, uc *usecase.AuthUsecase, ctx context.Context
 		t.Fatalf("register: %v", err)
 	}
 	return uc.Login(ctx, model.LoginRequest{Email: req.Email, Password: req.Password})
+}
+
+// timedTx mengukur berapa lama kode berada di dalam transaksi (koneksi pool tertahan).
+type timedTx struct{ inside time.Duration }
+
+func (x *timedTx) WithTx(ctx context.Context, fn repository.TxFunc) error {
+	start := time.Now()
+	defer func() { x.inside += time.Since(start) }()
+	return fn(ctx, nil)
+}
+func (x *timedTx) WithTxOnce(ctx context.Context, fn repository.TxFunc) error {
+	return x.WithTx(ctx, fn)
+}
+
+func (x *timedTx) WithRead(ctx context.Context, fn repository.TxFunc) error { return fn(ctx, nil) }
+
+func TestLoginDoesNotHoldTransactionWhileHashingPassword(t *testing.T) {
+	secret, _ := helper.NewRefreshToken()
+	issuer := helper.NewTokenIssuer(secret, "ngawimusical", "ngawimusical-api", 15*time.Minute)
+	repo := testfake.NewUserRepo()
+	tx := &timedTx{}
+	uc, err := usecase.NewAuthUsecase(repo, tx, issuer, usecase.AuthUsecaseConfig{
+		AccessTTL: 15 * time.Minute, RefreshTTL: time.Hour, BcryptCost: 11, // bcrypt cukup lambat untuk diukur
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := uc.Register(context.Background(), model.RegisterRequest{Username: "arsalan", Email: "a@example.com", Password: "rahasia123"}); err != nil {
+		t.Fatal(err)
+	}
+
+	tx.inside = 0
+	start := time.Now()
+	if _, err := uc.Login(context.Background(), model.LoginRequest{Email: "a@example.com", Password: "rahasia123"}); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	total := time.Since(start)
+
+	if tx.inside > total/4 {
+		t.Errorf("di dalam transaksi %v dari total %v; bcrypt tidak boleh berjalan saat koneksi tertahan", tx.inside, total)
+	}
+}
+
+func TestLoginWithWrongPasswordAndUnknownEmailStayGeneric(t *testing.T) {
+	repo := testfake.NewUserRepo()
+	uc := newTestUsecase(t, repo)
+	_ = uc.Register(context.Background(), model.RegisterRequest{Username: "arsalan", Email: "a@example.com", Password: "rahasia123"})
+
+	_, err := uc.Login(context.Background(), model.LoginRequest{Email: "a@example.com", Password: "salah-total"})
+	requireAppError(t, err, http.StatusUnauthorized, "UNAUTHENTICATED")
+	_, err = uc.Login(context.Background(), model.LoginRequest{Email: "x@example.com", Password: "rahasia123"})
+	requireAppError(t, err, http.StatusUnauthorized, "UNAUTHENTICATED")
 }

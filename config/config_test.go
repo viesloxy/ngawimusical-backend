@@ -94,3 +94,69 @@ func TestDBConfigDSN(t *testing.T) {
 		t.Fatalf("sslmode = %q, want disable", parsed.Query().Get("sslmode"))
 	}
 }
+
+// productionEnv mengisi seluruh nilai yang wajib berbeda dari bawaan pengembangan.
+func productionEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("JWT_ACCESS_SECRET", strings.Repeat("a", 40))
+	t.Setenv("ADMISSION_PASS_SECRET", strings.Repeat("b", 40))
+	t.Setenv("CURSOR_SECRET", strings.Repeat("c", 40))
+	t.Setenv("TICKET_TOKEN_ENC_KEY", strings.Repeat("k", 32))
+	t.Setenv("DB_PASSWORD", "kata-sandi-produksi-yang-kuat")
+	t.Setenv("DB_SSLMODE", "require")
+}
+
+func TestProductionAcceptsFullyConfiguredEnvironment(t *testing.T) {
+	productionEnv(t)
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load() = %v; want valid", err)
+	}
+}
+
+func TestProductionRejectsUnsafeValues(t *testing.T) {
+	cases := map[string]struct{ key, value, want string }{
+		"secret JWT bawaan":      {"JWT_ACCESS_SECRET", "development-access-secret-change-me", "JWT_ACCESS_SECRET"},
+		"secret JWT pendek":      {"JWT_ACCESS_SECRET", "pendek", "JWT_ACCESS_SECRET"},
+		"secret admission sama":  {"ADMISSION_PASS_SECRET", strings.Repeat("a", 40), "berbeda"},
+		"secret cursor sama":     {"CURSOR_SECRET", strings.Repeat("a", 40), "berbeda"},
+		"kunci tiket bukan 32 B": {"TICKET_TOKEN_ENC_KEY", "terlalu-pendek", "TICKET_TOKEN_ENC_KEY"},
+		"password DB bawaan":     {"DB_PASSWORD", "ngawimusical", "DB_PASSWORD"},
+		"sslmode disable":        {"DB_SSLMODE", "disable", "DB_SSLMODE"},
+	}
+	for name, c := range cases {
+		productionEnv(t)
+		t.Setenv(c.key, c.value)
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err=%v; want galat yang menyebut %q", name, err, c.want)
+		}
+	}
+}
+
+func TestDevelopmentKeepsConvenientDefaults(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	if _, err := Load(); err != nil {
+		t.Fatalf("pengembangan harus tetap jalan dengan nilai bawaan: %v", err)
+	}
+}
+
+func TestLoadRejectsNonsensicalAuthLimits(t *testing.T) {
+	for key, value := range map[string]string{
+		"LOGIN_RATE_LIMIT_PER_MINUTE":    "0",
+		"REGISTER_RATE_LIMIT_PER_MINUTE": "-1",
+		"JWT_ACCESS_TTL":                 "0s",
+		"REFRESH_TOKEN_TTL":              "-5m",
+		"BCRYPT_COST":                    "40",
+		"BCRYPT_COST_LOW":                "",
+	} {
+		if value == "" {
+			continue
+		}
+		t.Setenv(key, value)
+		if _, err := Load(); err == nil {
+			t.Errorf("%s=%s harus ditolak", key, value)
+		}
+		t.Setenv(key, "")
+	}
+}

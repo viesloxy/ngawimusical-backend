@@ -24,27 +24,29 @@ func NewEventService(uc *usecase.EventUsecase, cursorSecret []byte) *EventServic
 
 // Register mendaftarkan seluruh endpoint event ke router Fiber.
 // Sesuai dengan kontrak tim (ADR-02), setiap service mengekspor Register.
-func (s *EventService) Register(router fiber.Router) {
+func (s *EventService) Register(router fiber.Router, g middleware.Guards) {
 	events := router.Group("/events")
 
 	// Endpoint publik (pengunjung)
-	events.Get("", s.ListPublishedEvents)
-	events.Get("/:id", s.GetEvent)
-	events.Get("/:id/tiers", s.ListTiers)
+	events.Get("", g.Optional, s.ListPublishedEvents)
+	events.Get("/:id", g.Optional, s.GetEvent)
+	events.Get("/:id/tiers", g.Optional, s.ListTiers)
 
 	// Endpoint mutasi organizer
-	events.Post("", s.CreateEvent)
-	events.Patch("/:id", s.UpdateEvent)
-	events.Post("/:id/tiers", s.CreateTier)
-	events.Post("/:id/publish", s.PublishEvent)
-	events.Post("/:id/pause", s.PauseSale)
-	events.Post("/:id/resume", s.ResumeSale)
-	events.Post("/:id/close", s.CloseSale)
-	events.Post("/:id/cancel", s.CancelEvent)
-	events.Post("/:id/complete", s.CompleteEvent)
+	events.Post("", g.Require, s.CreateEvent)
+	events.Patch("/:id", g.Require, s.UpdateEvent)
+	events.Post("/:id/tiers", g.Require, s.CreateTier)
+	events.Post("/:id/publish", g.Require, s.PublishEvent)
+	events.Post("/:id/pause", g.Require, s.PauseSale)
+	events.Post("/:id/resume", g.Require, s.ResumeSale)
+	events.Post("/:id/close", g.Require, s.CloseSale)
+	events.Post("/:id/cancel", g.Require, s.CancelEvent)
+	events.Post("/:id/complete", g.Require, s.CompleteEvent)
+	events.Post("/:id/archive", g.Require, s.ArchiveEvent)
 
 	// Endpoint tier update
-	router.Patch("/tiers/:id", s.UpdateTier)
+	router.Patch("/tiers/:id", g.Require, s.UpdateTier)
+	router.Delete("/tiers/:id", g.Require, s.DeleteTier)
 }
 
 // CreateEvent menangani POST /api/v1/events.
@@ -76,7 +78,7 @@ func (s *EventService) CreateEvent(c *fiber.Ctx) error {
 func (s *EventService) GetEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	event, err := s.uc.GetEvent(c.UserContext(), eventID)
@@ -111,7 +113,7 @@ func (s *EventService) ListPublishedEvents(c *fiber.Ctx) error {
 	if raw := c.Query("cursor"); raw != "" {
 		decoded, err := helper.DecodeCursor(s.cursorSecret, raw)
 		if err != nil {
-			return helper.NewAppError(400, "MALFORMED_JSON", "Cursor tidak valid.")
+			return helper.NewValidationError(map[string]string{"cursor": "Cursor tidak valid."})
 		}
 		cursor = &decoded
 	}
@@ -148,7 +150,7 @@ func (s *EventService) ListPublishedEvents(c *fiber.Ctx) error {
 func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	actor, ok := middleware.GetActor(c)
@@ -162,7 +164,7 @@ func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 	}
 
 	requestID := helper.RequestID(c)
-	event, err := s.uc.UpdateEvent(c.UserContext(), eventID, actor.UserID, req, requestID)
+	event, err := s.uc.UpdateEvent(c.UserContext(), eventID, asActor(actor), req, requestID)
 	if err != nil {
 		return err
 	}
@@ -174,7 +176,7 @@ func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 func (s *EventService) CreateTier(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	actor, ok := middleware.GetActor(c)
@@ -188,7 +190,7 @@ func (s *EventService) CreateTier(c *fiber.Ctx) error {
 	}
 
 	requestID := helper.RequestID(c)
-	tier, err := s.uc.CreateTier(c.UserContext(), eventID, actor.UserID, req, requestID)
+	tier, err := s.uc.CreateTier(c.UserContext(), eventID, asActor(actor), req, requestID)
 	if err != nil {
 		return err
 	}
@@ -200,7 +202,7 @@ func (s *EventService) CreateTier(c *fiber.Ctx) error {
 func (s *EventService) UpdateTier(c *fiber.Ctx) error {
 	tierID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID tier tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID tier tidak valid."})
 	}
 
 	actor, ok := middleware.GetActor(c)
@@ -214,7 +216,7 @@ func (s *EventService) UpdateTier(c *fiber.Ctx) error {
 	}
 
 	requestID := helper.RequestID(c)
-	tier, err := s.uc.UpdateTier(c.UserContext(), tierID, actor.UserID, req, requestID)
+	tier, err := s.uc.UpdateTier(c.UserContext(), tierID, asActor(actor), req, requestID)
 	if err != nil {
 		return err
 	}
@@ -226,7 +228,7 @@ func (s *EventService) UpdateTier(c *fiber.Ctx) error {
 func (s *EventService) ListTiers(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	event, err := s.uc.GetEvent(c.UserContext(), eventID)
@@ -254,7 +256,7 @@ func (s *EventService) ListTiers(c *fiber.Ctx) error {
 func (s *EventService) PublishEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	actor, ok := middleware.GetActor(c)
@@ -263,18 +265,18 @@ func (s *EventService) PublishEvent(c *fiber.Ctx) error {
 	}
 
 	requestID := helper.RequestID(c)
-	if err := s.uc.PublishEvent(c.UserContext(), eventID, actor.UserID, requestID); err != nil {
+	if err := s.uc.PublishEvent(c.UserContext(), eventID, asActor(actor), requestID); err != nil {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Event berhasil dipublikasikan."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // PauseSale menangani POST /api/v1/events/:id/pause.
 func (s *EventService) PauseSale(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	actor, ok := middleware.GetActor(c)
@@ -283,18 +285,18 @@ func (s *EventService) PauseSale(c *fiber.Ctx) error {
 	}
 
 	requestID := helper.RequestID(c)
-	if err := s.uc.PauseSale(c.UserContext(), eventID, actor.UserID, requestID); err != nil {
+	if err := s.uc.PauseSale(c.UserContext(), eventID, asActor(actor), requestID); err != nil {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Penjualan dijeda."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // ResumeSale menangani POST /api/v1/events/:id/resume.
 func (s *EventService) ResumeSale(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	actor, ok := middleware.GetActor(c)
@@ -303,18 +305,18 @@ func (s *EventService) ResumeSale(c *fiber.Ctx) error {
 	}
 
 	requestID := helper.RequestID(c)
-	if err := s.uc.ResumeSale(c.UserContext(), eventID, actor.UserID, requestID); err != nil {
+	if err := s.uc.ResumeSale(c.UserContext(), eventID, asActor(actor), requestID); err != nil {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Penjualan dilanjutkan."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // CloseSale menangani POST /api/v1/events/:id/close.
 func (s *EventService) CloseSale(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	actor, ok := middleware.GetActor(c)
@@ -323,18 +325,18 @@ func (s *EventService) CloseSale(c *fiber.Ctx) error {
 	}
 
 	requestID := helper.RequestID(c)
-	if err := s.uc.CloseSale(c.UserContext(), eventID, actor.UserID, requestID); err != nil {
+	if err := s.uc.CloseSale(c.UserContext(), eventID, asActor(actor), requestID); err != nil {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Penjualan ditutup."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // CancelEvent menangani POST /api/v1/events/:id/cancel.
 func (s *EventService) CancelEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	actor, ok := middleware.GetActor(c)
@@ -356,18 +358,18 @@ func (s *EventService) CancelEvent(c *fiber.Ctx) error {
 	}
 
 	requestID := helper.RequestID(c)
-	if err := s.uc.CancelEvent(c.UserContext(), eventID, actor.UserID, actor.Role, body.Reason, requestID); err != nil {
+	if err := s.uc.CancelEvent(c.UserContext(), eventID, asActor(actor), body.Reason, requestID); err != nil {
 		return err
 	}
 
-	return helper.Accepted(c, fiber.Map{"message": "Pembatalan event diterima."})
+	return s.respondEvent(c, fiber.StatusAccepted, eventID)
 }
 
 // CompleteEvent menangani POST /api/v1/events/:id/complete.
 func (s *EventService) CompleteEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return helper.NewAppError(400, "MALFORMED_JSON", "ID event tidak valid.")
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
 	}
 
 	actor, ok := middleware.GetActor(c)
@@ -376,11 +378,11 @@ func (s *EventService) CompleteEvent(c *fiber.Ctx) error {
 	}
 
 	requestID := helper.RequestID(c)
-	if err := s.uc.CompleteEvent(c.UserContext(), eventID, actor.UserID, requestID); err != nil {
+	if err := s.uc.CompleteEvent(c.UserContext(), eventID, asActor(actor), requestID); err != nil {
 		return err
 	}
 
-	return helper.OK(c, fiber.Map{"message": "Event ditandai selesai."})
+	return s.respondEvent(c, fiber.StatusOK, eventID)
 }
 
 // toEventListResponse mengonversi entity Event ke DTO daftar.
@@ -415,4 +417,50 @@ func toTierResponse(t model.TicketTier) model.TierResponse {
 		Status:         model.TierAvailabilityStatus(available),
 		CreatedAt:      t.CreatedAt,
 	}
+}
+
+// respondEvent membaca ulang event setelah aksi sukses, agar client langsung menerima state terbaru
+// (status, sale_control, version) tanpa GET tambahan.
+func (s *EventService) respondEvent(c *fiber.Ctx, status int, eventID int64) error {
+	event, err := s.uc.GetEvent(c.UserContext(), eventID)
+	if err != nil {
+		return err
+	}
+	return helper.JSON(c, status, event)
+}
+
+func asActor(a middleware.Actor) usecase.Actor {
+	return usecase.Actor{ID: a.UserID, Role: a.Role}
+}
+
+// ArchiveEvent menangani POST /api/v1/events/:id/archive.
+func (s *EventService) ArchiveEvent(c *fiber.Ctx) error {
+	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil {
+		return helper.NewValidationError(map[string]string{"id": "ID event tidak valid."})
+	}
+	actor, ok := middleware.GetActor(c)
+	if !ok {
+		return helper.Unauthenticated()
+	}
+	if err := s.uc.ArchiveEvent(c.UserContext(), eventID, asActor(actor), helper.RequestID(c)); err != nil {
+		return err
+	}
+	return s.respondEvent(c, fiber.StatusOK, eventID)
+}
+
+// DeleteTier menangani DELETE /api/v1/tiers/:id.
+func (s *EventService) DeleteTier(c *fiber.Ctx) error {
+	tierID, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil {
+		return helper.NewValidationError(map[string]string{"id": "ID tier tidak valid."})
+	}
+	actor, ok := middleware.GetActor(c)
+	if !ok {
+		return helper.Unauthenticated()
+	}
+	if err := s.uc.DeleteTier(c.UserContext(), tierID, asActor(actor), helper.RequestID(c)); err != nil {
+		return err
+	}
+	return helper.NoContent(c)
 }

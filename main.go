@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"github.com/viesloxy/ngawimusical-backend/app/usecase"
@@ -106,7 +107,7 @@ func run() error {
 		}},
 	)
 
-	txManager := database.NewTxManager(pool, cfg.DB.RetryMax)
+	txManager := database.NewTxManager(pool, cfg.DB.RetryMax).WithDeadline(cfg.DB.TxDeadline)
 
 	userRepo := repository.NewUserRepository()
 	tokens := helper.NewTokenIssuer(cfg.Auth.AccessSecret, cfg.Auth.Issuer, cfg.Auth.Audience, cfg.Auth.AccessTTL)
@@ -121,7 +122,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("siapkan usecase auth: %w", err)
 	}
-	authService := service.NewAuthService(authUsecase, userRepo, txManager, tokens, limiter, registerLimiter)
+	authService := service.NewAuthService(authUsecase, limiter, registerLimiter)
 
 	eventRepo := repository.NewPostgresEventRepository(pool)
 	tierRepo := repository.NewPostgresTicketTierRepository(pool)
@@ -130,8 +131,8 @@ func run() error {
 	outboxRepo := repository.NewPostgresOutboxRepository(pool)
 	inventoryRepo := repository.NewPostgresInventoryMovementRepository(pool)
 
-	eventUsecase := usecase.NewEventUsecase(txManager, eventRepo, tierRepo, staffRepo, auditRepo, outboxRepo)
-	eventService := service.NewEventService(eventUsecase, []byte(cfg.Auth.AccessSecret))
+	eventUsecase := usecase.NewEventUsecase(txManager, eventRepo, tierRepo, staffRepo, auditRepo, outboxRepo).WithCheckoutWindow(cfg.Business.HoldTTL + cfg.Business.ReleaseGrace)
+	eventService := service.NewEventService(eventUsecase, []byte(cfg.Auth.CursorSecret))
 
 	bookingRepo := repository.NewPostgresBookingRepository(pool)
 	userLimitRepo := repository.NewPostgresUserEventLimitRepository(pool)
@@ -150,7 +151,11 @@ func run() error {
 		cfg.Business.HoldTTL,
 		cfg.Business.ReleaseGrace,
 	)
-	bookingService := service.NewBookingService(bookingUsecase, []byte(cfg.Auth.AccessSecret))
+	hostname, _ := os.Hostname()
+	outboxRelay := usecase.NewOutboxRelay(txManager, outboxRepo, worker.NewAsynqPublisher(queueRedis, "default"),
+		fmt.Sprintf("%s-%d", hostname, os.Getpid()), cfg.Worker.OutboxLease, 100)
+	maintenanceUsecase := usecase.NewMaintenanceUsecase(txManager, repository.NewMaintenanceRepository())
+	bookingService := service.NewBookingService(bookingUsecase, []byte(cfg.Auth.CursorSecret))
 
 	app := fiber.New(fiber.Config{
 		AppName:               cfg.App.Name,
@@ -179,7 +184,13 @@ func run() error {
 
 	if role == "worker" || role == "all" {
 		go func() {
-			if err := worker.Run(ctx, logger, cfg.Worker); err != nil {
+			if err := worker.Run(ctx, logger, cfg.Worker, func(ctx context.Context) (string, error) {
+				res, err := outboxRelay.RunOnce(ctx)
+				if res == (usecase.RelayResult{}) {
+					return "", err // putaran kosong tidak perlu dicatat
+				}
+				return fmt.Sprintf("%+v", res), err
+			}); err != nil {
 				errCh <- fmt.Errorf("worker: %w", err)
 			}
 		}()
@@ -187,7 +198,14 @@ func run() error {
 
 	if role == "scheduler" || role == "all" {
 		go func() {
-			if err := worker.RunScheduler(ctx, logger, cfg.Worker); err != nil {
+			if err := worker.RunScheduler(ctx, logger, cfg.Worker, func(ctx context.Context, limit int) (int, error) {
+				expired, err1 := bookingUsecase.ExpireDue(ctx, limit)
+				released, err2 := bookingUsecase.ReleaseHoldsOfCancelledEvents(ctx, limit)
+				return expired + released, errors.Join(err1, err2)
+			}, func(ctx context.Context) (string, error) {
+				res, err := maintenanceUsecase.Purge(ctx)
+				return fmt.Sprintf("%+v", res), err
+			}); err != nil {
 				errCh <- fmt.Errorf("scheduler: %w", err)
 			}
 		}()

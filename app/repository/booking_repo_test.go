@@ -136,3 +136,70 @@ func TestBookingStatusUpdateRejectsStaleVersion(t *testing.T) {
 		t.Fatalf("versi benar harus berhasil: %v", err)
 	}
 }
+
+func TestGetDueForUpdateUsesDatabaseClockAndActiveStatus(t *testing.T) {
+	pool := openTestPool(t)
+	ctx := context.Background()
+	user, event, tier := createTestBookingFixture(t, pool)
+	bookings := repository.NewPostgresBookingRepository(pool)
+
+	newBooking := func(releaseIn time.Duration) *model.Booking {
+		now := time.Now().UTC()
+		b := &model.Booking{
+			BookingCode:     "BK-" + uuid.NewString()[:12],
+			UserID:          user.ID,
+			EventID:         event.ID,
+			TierID:          tier.ID,
+			Quantity:        1,
+			Status:          model.BookingStatusHeld,
+			UnitPriceAmount: tier.PriceAmount,
+			UnitFeeAmount:   tier.FeeAmount,
+			TotalAmount:     tier.PriceAmount + tier.FeeAmount,
+			Currency:        "IDR",
+			ExpiresAt:       now.Add(releaseIn - 2*time.Minute),
+			ReleaseAt:       now.Add(releaseIn),
+			Version:         1,
+		}
+		if err := bookings.Create(ctx, pool, b); err != nil {
+			t.Fatalf("buat booking: %v", err)
+		}
+		t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM bookings WHERE id = $1`, b.ID) })
+		return b
+	}
+
+	due := newBooking(-time.Minute)
+	if _, err := bookings.GetDueForUpdate(ctx, pool, due.ID); err != nil {
+		t.Fatalf("booking jatuh tempo harus ditemukan: %v", err)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE bookings SET status = 'CANCELLED' WHERE id = $1`, due.ID); err != nil {
+		t.Fatalf("ubah status: %v", err)
+	}
+	if _, err := bookings.GetDueForUpdate(ctx, pool, due.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Errorf("booking tidak aktif: err=%v; want ErrNotFound", err)
+	}
+
+}
+
+func TestGetDueForUpdateSkipsBookingStillInsideGracePeriod(t *testing.T) {
+	pool := openTestPool(t)
+	ctx := context.Background()
+	user, event, tier := createTestBookingFixture(t, pool)
+	bookings := repository.NewPostgresBookingRepository(pool)
+
+	now := time.Now().UTC()
+	b := &model.Booking{
+		BookingCode: "BK-" + uuid.NewString()[:12], UserID: user.ID, EventID: event.ID, TierID: tier.ID,
+		Quantity: 1, Status: model.BookingStatusHeld, UnitPriceAmount: tier.PriceAmount, UnitFeeAmount: tier.FeeAmount,
+		TotalAmount: tier.PriceAmount + tier.FeeAmount, Currency: "IDR",
+		ExpiresAt: now.Add(time.Minute), ReleaseAt: now.Add(3 * time.Minute), Version: 1,
+	}
+	if err := bookings.Create(ctx, pool, b); err != nil {
+		t.Fatalf("buat booking: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM bookings WHERE id = $1`, b.ID) })
+
+	if _, err := bookings.GetDueForUpdate(ctx, pool, b.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Errorf("booking belum jatuh tempo: err=%v; want ErrNotFound", err)
+	}
+}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -33,36 +32,13 @@ type TicketTierRepository interface {
 	GetByIDForUpdate(ctx context.Context, tx DBTX, id int64) (*model.TicketTier, error)
 	ListByEventID(ctx context.Context, tx DBTX, eventID int64) ([]model.TicketTier, error)
 	Update(ctx context.Context, tx DBTX, tier *model.TicketTier) error
+	// Delete menghapus tier; dipakai hanya untuk event DRAFT. FK RESTRICT menolak tier yang sudah punya booking.
+	Delete(ctx context.Context, tx DBTX, id int64) error
 	HoldStock(ctx context.Context, tx DBTX, tierID int64, eventID int64, quantity int) (*model.TicketTier, error)
 	ReleaseHeldStock(ctx context.Context, tx DBTX, tierID int64, quantity int) error
 	ConfirmSale(ctx context.Context, tx DBTX, tierID int64, quantity int) error
 	RetireRefund(ctx context.Context, tx DBTX, tierID int64, quantity int) error
 	SumQuotaByEventID(ctx context.Context, tx DBTX, eventID int64) (int, error)
-}
-
-// EventStaffRepository menyediakan akses data untuk penugasan petugas.
-type EventStaffRepository interface {
-	Create(ctx context.Context, tx DBTX, staff *model.EventStaff) error
-	GetByEventAndUser(ctx context.Context, tx DBTX, eventID int64, userID int64) (*model.EventStaff, error)
-	ListByEventID(ctx context.Context, tx DBTX, eventID int64) ([]model.EventStaff, error)
-	IsStaffAssigned(ctx context.Context, tx DBTX, eventID int64, userID int64, staffRole string) (bool, error)
-}
-
-// AuditLogRepository menyediakan akses data untuk audit log.
-type AuditLogRepository interface {
-	Create(ctx context.Context, tx DBTX, log *model.AuditLog) error
-}
-
-// OutboxRepository menyediakan akses data untuk outbox.
-type OutboxRepository interface {
-	Create(ctx context.Context, tx DBTX, outbox *model.Outbox) error
-	ClaimBatch(ctx context.Context, tx DBTX, leaseOwner string, leaseUntil time.Time, limit int) ([]model.Outbox, error)
-	MarkPublished(ctx context.Context, tx DBTX, id string) error
-}
-
-// InventoryMovementRepository menyediakan akses data untuk ledger perubahan stok.
-type InventoryMovementRepository interface {
-	Create(ctx context.Context, tx DBTX, movement *model.InventoryMovement) error
 }
 
 // PostgresEventRepository implementasi PostgreSQL untuk EventRepository.
@@ -411,6 +387,17 @@ func (r *PostgresTicketTierRepository) Update(ctx context.Context, tx DBTX, tier
 	return nil
 }
 
+func (r *PostgresTicketTierRepository) Delete(ctx context.Context, tx DBTX, id int64) error {
+	cmd, err := r.executor(tx).Exec(ctx, `DELETE FROM ticket_tiers WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("hapus tier: %w", err)
+	}
+	if cmd.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *PostgresTicketTierRepository) HoldStock(ctx context.Context, tx DBTX, tierID int64, eventID int64, quantity int) (*model.TicketTier, error) {
 	query := `
 		UPDATE ticket_tiers
@@ -500,124 +487,4 @@ func (r *PostgresTicketTierRepository) SumQuotaByEventID(ctx context.Context, tx
 		return 0, fmt.Errorf("sum quota: %w", err)
 	}
 	return total, nil
-}
-
-// PostgresAuditLogRepository implementasi PostgreSQL untuk AuditLogRepository.
-type PostgresAuditLogRepository struct {
-	db DBTX
-}
-
-func NewPostgresAuditLogRepository(db DBTX) *PostgresAuditLogRepository {
-	return &PostgresAuditLogRepository{db: db}
-}
-
-func (r *PostgresAuditLogRepository) Create(ctx context.Context, tx DBTX, log *model.AuditLog) error {
-	exec := tx
-	if exec == nil {
-		exec = r.db
-	}
-	query := `
-		INSERT INTO audit_logs (actor_id, action, resource_type, resource_id, request_id, changes, reason, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())
-		RETURNING id, created_at`
-
-	return exec.QueryRow(ctx, query,
-		log.ActorID, log.Action, log.ResourceType, log.ResourceID, log.RequestID, log.Changes, log.Reason,
-	).Scan(&log.ID, &log.CreatedAt)
-}
-
-// PostgresOutboxRepository implementasi PostgreSQL untuk OutboxRepository.
-type PostgresOutboxRepository struct {
-	db DBTX
-}
-
-func NewPostgresOutboxRepository(db DBTX) *PostgresOutboxRepository {
-	return &PostgresOutboxRepository{db: db}
-}
-
-func (r *PostgresOutboxRepository) Create(ctx context.Context, tx DBTX, outbox *model.Outbox) error {
-	exec := tx
-	if exec == nil {
-		exec = r.db
-	}
-	query := `
-		INSERT INTO outbox (id, aggregate_id, aggregate_version, event_type, schema_version, payload, created_at, next_attempt_at)
-		VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(), clock_timestamp())
-		RETURNING created_at`
-
-	return exec.QueryRow(ctx, query,
-		outbox.ID, outbox.AggregateID, outbox.AggregateVersion, outbox.EventType, outbox.SchemaVersion, outbox.Payload,
-	).Scan(&outbox.CreatedAt)
-}
-
-func (r *PostgresOutboxRepository) ClaimBatch(ctx context.Context, tx DBTX, leaseOwner string, leaseUntil time.Time, limit int) ([]model.Outbox, error) {
-	exec := tx
-	if exec == nil {
-		exec = r.db
-	}
-	query := `
-		UPDATE outbox
-		SET lease_owner = $1, lease_until = $2
-		WHERE id IN (
-			SELECT id FROM outbox
-			WHERE published_at IS NULL AND next_attempt_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until < clock_timestamp())
-			ORDER BY created_at ASC
-			LIMIT $3
-			FOR UPDATE SKIP LOCKED
-		)
-		RETURNING id, aggregate_id, aggregate_version, event_type, schema_version, payload, lease_owner, lease_until, next_attempt_at, published_at, created_at`
-
-	rows, err := exec.Query(ctx, query, leaseOwner, leaseUntil, limit)
-	if err != nil {
-		return nil, fmt.Errorf("claim outbox: %w", err)
-	}
-	defer rows.Close()
-
-	var list []model.Outbox
-	for rows.Next() {
-		var o model.Outbox
-		if err := rows.Scan(
-			&o.ID, &o.AggregateID, &o.AggregateVersion, &o.EventType, &o.SchemaVersion,
-			&o.Payload, &o.LeaseOwner, &o.LeaseUntil, &o.NextAttemptAt, &o.PublishedAt, &o.CreatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan outbox: %w", err)
-		}
-		list = append(list, o)
-	}
-	return list, rows.Err()
-}
-
-func (r *PostgresOutboxRepository) MarkPublished(ctx context.Context, tx DBTX, id string) error {
-	exec := tx
-	if exec == nil {
-		exec = r.db
-	}
-	query := `UPDATE outbox SET published_at = clock_timestamp() WHERE id = $1`
-	_, err := exec.Exec(ctx, query, id)
-	return err
-}
-
-// PostgresInventoryMovementRepository implementasi PostgreSQL untuk InventoryMovementRepository.
-type PostgresInventoryMovementRepository struct {
-	db DBTX
-}
-
-func NewPostgresInventoryMovementRepository(db DBTX) *PostgresInventoryMovementRepository {
-	return &PostgresInventoryMovementRepository{db: db}
-}
-
-func (r *PostgresInventoryMovementRepository) Create(ctx context.Context, tx DBTX, movement *model.InventoryMovement) error {
-	exec := tx
-	if exec == nil {
-		exec = r.db
-	}
-	query := `
-		INSERT INTO inventory_movements (operation_id, tier_id, booking_id, movement_type, delta_held, delta_sold, delta_retired, reason, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())
-		RETURNING id, created_at`
-
-	return exec.QueryRow(ctx, query,
-		movement.OperationID, movement.TierID, movement.BookingID, movement.MovementType,
-		movement.DeltaHeld, movement.DeltaSold, movement.DeltaRetired, movement.Reason,
-	).Scan(&movement.ID, &movement.CreatedAt)
 }

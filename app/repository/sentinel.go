@@ -7,6 +7,7 @@ import "errors"
 var (
 	ErrNotFound             = errors.New("resource tidak ditemukan")
 	ErrConflict             = errors.New("konflik data")
+	ErrLeaseLost            = errors.New("lease outbox sudah berpindah atau baris sudah terbit")
 	ErrEmailTaken           = errors.New("email sudah terdaftar")
 	ErrUsernameTaken        = errors.New("username sudah digunakan")
 	ErrSoldOut              = errors.New("stok tiket habis")

@@ -25,6 +25,18 @@ type EventUsecase struct {
 	staffRepo  repository.EventStaffRepository
 	auditRepo  repository.AuditLogRepository
 	outboxRepo repository.OutboxRepository
+
+	// checkoutWindow adalah hold ditambah grace: waktu minimum antara penjualan tutup dan konser mulai.
+	checkoutWindow time.Duration
+}
+
+// defaultCheckoutWindow cocok dengan HOLD_TTL 10 menit dan RELEASE_GRACE 120 detik.
+const defaultCheckoutWindow = 12 * time.Minute
+
+// WithCheckoutWindow mengatur hold ditambah grace dari konfigurasi.
+func (uc *EventUsecase) WithCheckoutWindow(d time.Duration) *EventUsecase {
+	uc.checkoutWindow = d
+	return uc
 }
 
 // NewEventUsecase membuat instance baru EventUsecase.
@@ -43,7 +55,29 @@ func NewEventUsecase(
 		staffRepo:  staffRepo,
 		auditRepo:  auditRepo,
 		outboxRepo: outboxRepo,
+
+		checkoutWindow: defaultCheckoutWindow,
 	}
+}
+
+// Actor adalah pelaku operasi event: id dan role dari token yang sudah diverifikasi.
+type Actor struct {
+	ID   int64
+	Role string
+}
+
+// authorize adalah satu-satunya aturan akses mutasi event: admin boleh semua, organizer hanya event miliknya.
+// Role lain ditolak 403. Organizer yang bukan pemilik mendapat 404 agar keberadaan event tidak terbuka.
+func (a Actor) authorize(event *model.Event) error {
+	switch {
+	case a.Role == model.RoleAdmin:
+		return nil
+	case a.Role != model.RoleOrganizer:
+		return helper.Forbidden()
+	case event.OrganizerID != a.ID:
+		return helper.NotFound()
+	}
+	return nil
 }
 
 // CreateEvent membuat event baru dalam status DRAFT.
@@ -140,7 +174,7 @@ func (uc *EventUsecase) ListPublishedEvents(ctx context.Context, cursor *helper.
 }
 
 // UpdateEvent memperbarui event draft dengan optimistic version check.
-func (uc *EventUsecase) UpdateEvent(ctx context.Context, eventID int64, organizerID int64, req model.UpdateEventRequest, requestID string) (*model.Event, error) {
+func (uc *EventUsecase) UpdateEvent(ctx context.Context, eventID int64, actor Actor, req model.UpdateEventRequest, requestID string) (*model.Event, error) {
 	if err := helper.Validate(req); err != nil {
 		return nil, err
 	}
@@ -156,8 +190,8 @@ func (uc *EventUsecase) UpdateEvent(ctx context.Context, eventID int64, organize
 			return fmt.Errorf("ambil event: %w", err)
 		}
 
-		if event.OrganizerID != organizerID {
-			return helper.NotFound()
+		if err := actor.authorize(event); err != nil {
+			return err
 		}
 
 		if event.Status != model.EventStatusDraft {
@@ -176,6 +210,9 @@ func (uc *EventUsecase) UpdateEvent(ctx context.Context, eventID int64, organize
 		}
 		if req.VenueCapacity != nil {
 			event.VenueCapacity = *req.VenueCapacity
+		}
+		if req.MaxTicketsPerUser != nil {
+			event.MaxTicketsPerUser = *req.MaxTicketsPerUser
 		}
 
 		saleOpenAt := event.SaleOpenAt
@@ -229,7 +266,7 @@ func (uc *EventUsecase) UpdateEvent(ctx context.Context, eventID int64, organize
 		}
 
 		audit := &model.AuditLog{
-			ActorID:      &organizerID,
+			ActorID:      &actor.ID,
 			Action:       "event.update",
 			ResourceType: "event",
 			ResourceID:   fmt.Sprintf("%d", event.ID),
@@ -249,7 +286,7 @@ func (uc *EventUsecase) UpdateEvent(ctx context.Context, eventID int64, organize
 }
 
 // CreateTier membuat tier baru untuk event draft.
-func (uc *EventUsecase) CreateTier(ctx context.Context, eventID int64, organizerID int64, req model.CreateTierRequest, requestID string) (*model.TicketTier, error) {
+func (uc *EventUsecase) CreateTier(ctx context.Context, eventID int64, actor Actor, req model.CreateTierRequest, requestID string) (*model.TicketTier, error) {
 	if err := helper.Validate(req); err != nil {
 		return nil, err
 	}
@@ -265,8 +302,8 @@ func (uc *EventUsecase) CreateTier(ctx context.Context, eventID int64, organizer
 			return fmt.Errorf("ambil event: %w", err)
 		}
 
-		if event.OrganizerID != organizerID {
-			return helper.NotFound()
+		if err := actor.authorize(event); err != nil {
+			return err
 		}
 
 		if event.Status != model.EventStatusDraft {
@@ -293,13 +330,13 @@ func (uc *EventUsecase) CreateTier(ctx context.Context, eventID int64, organizer
 
 		if err := uc.tierRepo.Create(ctx, tx, tier); err != nil {
 			if errors.Is(err, repository.ErrConflict) {
-				return helper.Conflict("CONFLICT", "Kode tier sudah dipakai pada event ini.")
+				return helper.Conflict("TIER_CODE_TAKEN", "Kode tier sudah dipakai pada event ini.")
 			}
 			return fmt.Errorf("simpan tier: %w", err)
 		}
 
 		audit := &model.AuditLog{
-			ActorID:      &organizerID,
+			ActorID:      &actor.ID,
 			Action:       "tier.create",
 			ResourceType: "ticket_tier",
 			ResourceID:   fmt.Sprintf("%d", tier.ID),
@@ -314,7 +351,7 @@ func (uc *EventUsecase) CreateTier(ctx context.Context, eventID int64, organizer
 }
 
 // UpdateTier memperbarui tier event draft.
-func (uc *EventUsecase) UpdateTier(ctx context.Context, tierID int64, organizerID int64, req model.UpdateTierRequest, requestID string) (*model.TicketTier, error) {
+func (uc *EventUsecase) UpdateTier(ctx context.Context, tierID int64, actor Actor, req model.UpdateTierRequest, requestID string) (*model.TicketTier, error) {
 	if err := helper.Validate(req); err != nil {
 		return nil, err
 	}
@@ -335,8 +372,8 @@ func (uc *EventUsecase) UpdateTier(ctx context.Context, tierID int64, organizerI
 			return fmt.Errorf("ambil event: %w", err)
 		}
 
-		if event.OrganizerID != organizerID {
-			return helper.NotFound()
+		if err := actor.authorize(event); err != nil {
+			return err
 		}
 
 		if event.Status != model.EventStatusDraft {
@@ -379,7 +416,7 @@ func (uc *EventUsecase) UpdateTier(ctx context.Context, tierID int64, organizerI
 		}
 
 		audit := &model.AuditLog{
-			ActorID:      &organizerID,
+			ActorID:      &actor.ID,
 			Action:       "tier.update",
 			ResourceType: "ticket_tier",
 			ResourceID:   fmt.Sprintf("%d", tier.ID),
@@ -399,6 +436,72 @@ func (uc *EventUsecase) UpdateTier(ctx context.Context, tierID int64, organizerI
 }
 
 // ListTiers mengambil daftar tier untuk satu event.
+// ArchiveEvent mengarsipkan event DRAFT yang tidak jadi dipakai.
+func (uc *EventUsecase) ArchiveEvent(ctx context.Context, eventID int64, actor Actor, requestID string) error {
+	return uc.txMgr.WithTxOnce(ctx, func(ctx context.Context, tx repository.DBTX) error {
+		event, err := uc.eventRepo.GetByIDForUpdate(ctx, tx, eventID)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return helper.NotFound()
+			}
+			return fmt.Errorf("ambil event: %w", err)
+		}
+		if err := actor.authorize(event); err != nil {
+			return err
+		}
+		if !event.CanTransitionTo(model.EventStatusArchived) {
+			return helper.Conflict("INVALID_STATE_TRANSITION", "Hanya event draft yang bisa diarsipkan.")
+		}
+
+		event.Status = model.EventStatusArchived
+		event.Version++
+		if err := uc.eventRepo.Update(ctx, tx, event); err != nil {
+			return fmt.Errorf("simpan event: %w", err)
+		}
+		return uc.auditRepo.Create(ctx, tx, &model.AuditLog{
+			ActorID: &actor.ID, Action: "event.archive", ResourceType: "event",
+			ResourceID: fmt.Sprintf("%d", event.ID), RequestID: requestID,
+		})
+	})
+}
+
+// DeleteTier menghapus tier pada event DRAFT, mis. untuk memperbaiki salah ketik kode tier.
+// Urutan lock mengikuti kontrak: event FOR UPDATE sebelum tier.
+func (uc *EventUsecase) DeleteTier(ctx context.Context, tierID int64, actor Actor, requestID string) error {
+	return uc.txMgr.WithTx(ctx, func(ctx context.Context, tx repository.DBTX) error {
+		peek, err := uc.tierRepo.GetByID(ctx, tx, tierID)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return helper.NotFound()
+			}
+			return fmt.Errorf("ambil tier: %w", err)
+		}
+		event, err := uc.eventRepo.GetByIDForUpdate(ctx, tx, peek.EventID)
+		if err != nil {
+			return fmt.Errorf("ambil event: %w", err)
+		}
+		if err := actor.authorize(event); err != nil {
+			return err
+		}
+		if event.Status != model.EventStatusDraft {
+			return helper.Conflict("EVENT_CONFIGURATION_FROZEN", "Tier hanya bisa dihapus pada event draft.")
+		}
+		if _, err := uc.tierRepo.GetByIDForUpdate(ctx, tx, tierID); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return helper.NotFound()
+			}
+			return fmt.Errorf("kunci tier: %w", err)
+		}
+		if err := uc.tierRepo.Delete(ctx, tx, tierID); err != nil {
+			return fmt.Errorf("hapus tier: %w", err)
+		}
+		return uc.auditRepo.Create(ctx, tx, &model.AuditLog{
+			ActorID: &actor.ID, Action: "tier.delete", ResourceType: "ticket_tier",
+			ResourceID: fmt.Sprintf("%d", tierID), RequestID: requestID,
+		})
+	})
+}
+
 func (uc *EventUsecase) ListTiers(ctx context.Context, eventID int64) ([]model.TicketTier, error) {
 	tiers, err := uc.tierRepo.ListByEventID(ctx, nil, eventID)
 	if err != nil {
@@ -408,7 +511,7 @@ func (uc *EventUsecase) ListTiers(ctx context.Context, eventID int64) ([]model.T
 }
 
 // PublishEvent mempublikasikan event dari status DRAFT.
-func (uc *EventUsecase) PublishEvent(ctx context.Context, eventID int64, organizerID int64, requestID string) error {
+func (uc *EventUsecase) PublishEvent(ctx context.Context, eventID int64, actor Actor, requestID string) error {
 	return uc.txMgr.WithTxOnce(ctx, func(ctx context.Context, tx repository.DBTX) error {
 		event, err := uc.eventRepo.GetByIDForUpdate(ctx, tx, eventID)
 		if err != nil {
@@ -418,12 +521,12 @@ func (uc *EventUsecase) PublishEvent(ctx context.Context, eventID int64, organiz
 			return fmt.Errorf("ambil event: %w", err)
 		}
 
-		if event.OrganizerID != organizerID {
-			return helper.NotFound()
+		if err := actor.authorize(event); err != nil {
+			return err
 		}
 
 		if !event.CanTransitionTo(model.EventStatusPublished) {
-			return helper.Conflict("CONFLICT", "Event tidak bisa dipublikasikan dari status "+event.Status+".")
+			return helper.Conflict("INVALID_STATE_TRANSITION", "Event tidak bisa dipublikasikan dari status "+event.Status+".")
 		}
 
 		tiers, err := uc.tierRepo.ListByEventID(ctx, tx, eventID)
@@ -446,6 +549,20 @@ func (uc *EventUsecase) PublishEvent(ctx context.Context, eventID int64, organiz
 		if totalQuota > event.VenueCapacity {
 			return helper.NewAppError(422, "VALIDATION_FAILED", "Total kuota tier melebihi kapasitas venue.")
 		}
+		if totalQuota == 0 {
+			return helper.NewValidationError(map[string]string{"quota": "Total kuota seluruh tier harus lebih dari 0."})
+		}
+
+		// Konfigurasi komersial dibekukan saat publish, jadi jendela yang tidak bisa dijual harus ditolak sekarang.
+		now := time.Now().UTC()
+		if !event.SaleCloseAt.After(now) {
+			return helper.NewValidationError(map[string]string{"sale_close_at": "Penjualan sudah lewat; ubah jadwal sebelum publish."})
+		}
+		if event.SaleCloseAt.Add(uc.checkoutWindow).After(event.StartsAt) {
+			return helper.NewValidationError(map[string]string{
+				"sale_close_at": fmt.Sprintf("Penjualan harus tutup minimal %s sebelum konser mulai agar checkout sempat selesai.", uc.checkoutWindow),
+			})
+		}
 
 		event.Status = model.EventStatusPublished
 		event.Version++
@@ -454,7 +571,7 @@ func (uc *EventUsecase) PublishEvent(ctx context.Context, eventID int64, organiz
 		}
 
 		audit := &model.AuditLog{
-			ActorID:      &organizerID,
+			ActorID:      &actor.ID,
 			Action:       "event.publish",
 			ResourceType: "event",
 			ResourceID:   fmt.Sprintf("%d", event.ID),
@@ -465,21 +582,21 @@ func (uc *EventUsecase) PublishEvent(ctx context.Context, eventID int64, organiz
 }
 
 // PauseSale menghentikan penjualan sementara.
-func (uc *EventUsecase) PauseSale(ctx context.Context, eventID int64, organizerID int64, requestID string) error {
-	return uc.transitionSaleControl(ctx, eventID, organizerID, model.SaleControlPaused, "event.pause_sale", requestID)
+func (uc *EventUsecase) PauseSale(ctx context.Context, eventID int64, actor Actor, requestID string) error {
+	return uc.transitionSaleControl(ctx, eventID, actor, model.SaleControlPaused, "event.pause_sale", requestID)
 }
 
 // ResumeSale melanjutkan penjualan.
-func (uc *EventUsecase) ResumeSale(ctx context.Context, eventID int64, organizerID int64, requestID string) error {
-	return uc.transitionSaleControl(ctx, eventID, organizerID, model.SaleControlEnabled, "event.resume_sale", requestID)
+func (uc *EventUsecase) ResumeSale(ctx context.Context, eventID int64, actor Actor, requestID string) error {
+	return uc.transitionSaleControl(ctx, eventID, actor, model.SaleControlEnabled, "event.resume_sale", requestID)
 }
 
 // CloseSale menutup penjualan secara permanen.
-func (uc *EventUsecase) CloseSale(ctx context.Context, eventID int64, organizerID int64, requestID string) error {
-	return uc.transitionSaleControl(ctx, eventID, organizerID, model.SaleControlClosed, "event.close_sale", requestID)
+func (uc *EventUsecase) CloseSale(ctx context.Context, eventID int64, actor Actor, requestID string) error {
+	return uc.transitionSaleControl(ctx, eventID, actor, model.SaleControlClosed, "event.close_sale", requestID)
 }
 
-func (uc *EventUsecase) transitionSaleControl(ctx context.Context, eventID int64, organizerID int64, target string, action string, requestID string) error {
+func (uc *EventUsecase) transitionSaleControl(ctx context.Context, eventID int64, actor Actor, target string, action string, requestID string) error {
 	return uc.txMgr.WithTxOnce(ctx, func(ctx context.Context, tx repository.DBTX) error {
 		event, err := uc.eventRepo.GetByIDForUpdate(ctx, tx, eventID)
 		if err != nil {
@@ -489,16 +606,19 @@ func (uc *EventUsecase) transitionSaleControl(ctx context.Context, eventID int64
 			return fmt.Errorf("ambil event: %w", err)
 		}
 
-		if event.OrganizerID != organizerID {
-			return helper.NotFound()
+		if err := actor.authorize(event); err != nil {
+			return err
 		}
 
 		if !event.IsPublished() {
-			return helper.Conflict("CONFLICT", "Sale control hanya bisa diubah pada event yang sudah dipublikasikan.")
+			return helper.Conflict("INVALID_STATE_TRANSITION", "Sale control hanya bisa diubah pada event yang sudah dipublikasikan.")
 		}
 
+		if event.SaleControl == target {
+			return nil // retry setelah timeout atau klik ganda: hasilnya sudah tercapai
+		}
 		if !event.CanTransitionSaleTo(target) {
-			return helper.Conflict("CONFLICT", fmt.Sprintf("Transisi sale control dari %s ke %s tidak diizinkan.", event.SaleControl, target))
+			return helper.Conflict("INVALID_STATE_TRANSITION", fmt.Sprintf("Transisi sale control dari %s ke %s tidak diizinkan.", event.SaleControl, target))
 		}
 
 		event.SaleControl = target
@@ -508,7 +628,7 @@ func (uc *EventUsecase) transitionSaleControl(ctx context.Context, eventID int64
 		}
 
 		audit := &model.AuditLog{
-			ActorID:      &organizerID,
+			ActorID:      &actor.ID,
 			Action:       action,
 			ResourceType: "event",
 			ResourceID:   fmt.Sprintf("%d", event.ID),
@@ -519,7 +639,7 @@ func (uc *EventUsecase) transitionSaleControl(ctx context.Context, eventID int64
 }
 
 // CancelEvent membatalkan event dan memulai proses pembatalan booking.
-func (uc *EventUsecase) CancelEvent(ctx context.Context, eventID int64, actorID int64, actorRole string, reason string, requestID string) error {
+func (uc *EventUsecase) CancelEvent(ctx context.Context, eventID int64, actor Actor, reason string, requestID string) error {
 	return uc.txMgr.WithTxOnce(ctx, func(ctx context.Context, tx repository.DBTX) error {
 		event, err := uc.eventRepo.GetByIDForUpdate(ctx, tx, eventID)
 		if err != nil {
@@ -529,13 +649,12 @@ func (uc *EventUsecase) CancelEvent(ctx context.Context, eventID int64, actorID 
 			return fmt.Errorf("ambil event: %w", err)
 		}
 
-		// Hanya organizer pemilik atau admin yang boleh membatalkan. Pihak lain dianggap tidak menemukan event.
-		if event.OrganizerID != actorID && actorRole != model.RoleAdmin {
-			return helper.NotFound()
+		if err := actor.authorize(event); err != nil {
+			return err
 		}
 
 		if !event.CanTransitionTo(model.EventStatusCancelled) {
-			return helper.Conflict("CONFLICT", "Event tidak bisa dibatalkan dari status "+event.Status+".")
+			return helper.Conflict("INVALID_STATE_TRANSITION", "Event tidak bisa dibatalkan dari status "+event.Status+".")
 		}
 
 		event.Status = model.EventStatusCancelled
@@ -562,7 +681,7 @@ func (uc *EventUsecase) CancelEvent(ctx context.Context, eventID int64, actorID 
 		}
 
 		audit := &model.AuditLog{
-			ActorID:      &actorID,
+			ActorID:      &actor.ID,
 			Action:       "event.cancel",
 			ResourceType: "event",
 			ResourceID:   fmt.Sprintf("%d", event.ID),
@@ -574,7 +693,7 @@ func (uc *EventUsecase) CancelEvent(ctx context.Context, eventID int64, actorID 
 }
 
 // CompleteEvent menandai event selesai setelah waktu ends_at.
-func (uc *EventUsecase) CompleteEvent(ctx context.Context, eventID int64, organizerID int64, requestID string) error {
+func (uc *EventUsecase) CompleteEvent(ctx context.Context, eventID int64, actor Actor, requestID string) error {
 	return uc.txMgr.WithTxOnce(ctx, func(ctx context.Context, tx repository.DBTX) error {
 		event, err := uc.eventRepo.GetByIDForUpdate(ctx, tx, eventID)
 		if err != nil {
@@ -584,17 +703,17 @@ func (uc *EventUsecase) CompleteEvent(ctx context.Context, eventID int64, organi
 			return fmt.Errorf("ambil event: %w", err)
 		}
 
-		if event.OrganizerID != organizerID {
-			return helper.NotFound()
+		if err := actor.authorize(event); err != nil {
+			return err
 		}
 
 		if !event.CanTransitionTo(model.EventStatusCompleted) {
-			return helper.Conflict("CONFLICT", "Event tidak bisa ditandai selesai dari status "+event.Status+".")
+			return helper.Conflict("INVALID_STATE_TRANSITION", "Event tidak bisa ditandai selesai dari status "+event.Status+".")
 		}
 
 		now := time.Now().UTC()
 		if now.Before(event.EndsAt) {
-			return helper.Conflict("CONFLICT", "Event belum selesai. Tunggu sampai ends_at terlewati.")
+			return helper.Conflict("INVALID_STATE_TRANSITION", "Event belum selesai. Tunggu sampai ends_at terlewati.")
 		}
 
 		event.Status = model.EventStatusCompleted
@@ -605,7 +724,7 @@ func (uc *EventUsecase) CompleteEvent(ctx context.Context, eventID int64, organi
 		}
 
 		audit := &model.AuditLog{
-			ActorID:      &organizerID,
+			ActorID:      &actor.ID,
 			Action:       "event.complete",
 			ResourceType: "event",
 			ResourceID:   fmt.Sprintf("%d", event.ID),
@@ -613,21 +732,6 @@ func (uc *EventUsecase) CompleteEvent(ctx context.Context, eventID int64, organi
 		}
 		return uc.auditRepo.Create(ctx, tx, audit)
 	})
-}
-
-// GetEventForOwner mengambil detail event yang dimiliki organizer.
-func (uc *EventUsecase) GetEventForOwner(ctx context.Context, eventID int64, organizerID int64) (*model.Event, error) {
-	event, err := uc.eventRepo.GetByID(ctx, nil, eventID)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, helper.NotFound()
-		}
-		return nil, fmt.Errorf("ambil event: %w", err)
-	}
-	if event.OrganizerID != organizerID {
-		return nil, helper.NotFound()
-	}
-	return event, nil
 }
 
 func generateEventCode() (string, error) {
