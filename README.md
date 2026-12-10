@@ -114,14 +114,15 @@ Invariant utama:
 
 | Method | Path | Akses |
 | --- | --- | --- |
-| POST | `/api/v1/auth/register` | Publik |
-| POST | `/api/v1/auth/login` | Publik |
+| POST | `/api/v1/auth/register` | Publik, rate limit |
+| GET | `/api/v1/auth/register/created` | Publik |
+| POST | `/api/v1/auth/login` | Publik, rate limit |
 | POST | `/api/v1/auth/refresh` | Refresh token |
 | POST | `/api/v1/auth/logout` | Pemilik sesi |
 | GET | `/api/v1/auth/me` | Terautentikasi |
 | POST | `/api/v1/auth/verify-email/request` | Terautentikasi |
 | POST | `/api/v1/auth/verify-email` | Token |
-| POST | `/api/v1/auth/password/forgot` | Publik |
+| POST | `/api/v1/auth/password/forgot` | Publik, rate limit |
 | POST | `/api/v1/auth/password/reset` | Token |
 | GET | `/api/v1/events` | Publik |
 | GET | `/api/v1/events/:id` | Publik atau pemilik |
@@ -130,20 +131,22 @@ Invariant utama:
 | PATCH | `/api/v1/events/:id` | Organizer pemilik, admin |
 | POST | `/api/v1/events/:id/tiers` | Organizer pemilik, admin |
 | PATCH | `/api/v1/tiers/:id` | Organizer pemilik, admin |
+| DELETE | `/api/v1/tiers/:id` | Organizer pemilik, admin |
 | POST | `/api/v1/events/:id/publish` | Organizer pemilik, admin |
 | POST | `/api/v1/events/:id/pause` | Organizer pemilik, admin |
 | POST | `/api/v1/events/:id/resume` | Organizer pemilik, admin |
 | POST | `/api/v1/events/:id/close` | Organizer pemilik, admin |
 | POST | `/api/v1/events/:id/cancel` | Organizer pemilik, admin |
 | POST | `/api/v1/events/:id/complete` | Organizer pemilik, admin |
+| POST | `/api/v1/events/:id/archive` | Organizer pemilik, admin |
 | POST | `/api/v1/bookings` | Attendee, Idempotency-Key |
 | GET | `/api/v1/bookings` | Pemilik |
 | GET | `/api/v1/bookings/:id` | Pemilik |
-| POST | `/api/v1/bookings/:id/cancel` | Pemilik |
+| POST | `/api/v1/bookings/:id/cancel` | Pemilik, Idempotency-Key |
 | GET | `/health/live` | Infrastruktur |
 | GET | `/health/ready` | Infrastruktur |
 
-Response sukses memakai bentuk `{"data": ..., "request_id": "req_..."}`. Response error memakai bentuk `{"error": {"code": ..., "message": ..., "fields": ..., "retryable": ...}, "request_id": "req_..."}`.
+Response sukses memakai envelope `{"status": "success", "msg": "Berhasil.", "data": ..., "request_id": "req_..."}`. Response error memakai envelope `{"status": "error", "msg": "...", "error": {"code": ..., "message": ..., "fields": ..., "retryable": ...}, "request_id": "req_..."}`. Respons 204 tidak memiliki body.
 
 ## Menjalankan
 
@@ -206,23 +209,30 @@ Pull request yang sudah merged:
 | #3 | `feat/infra-vito` | Integrasi route, migrasi, Docker, README |
 | #4 | `feat/infra-vito` | CODEOWNERS dan review wajib |
 | #5 | `feat/auth-arsalan` | Verifikasi email, reset password, perbaikan event, test integrasi |
+| #6 | `docs/readme-final` | Kelengkapan rancangan sistem pada README |
+| #7 | `feat/auth-arsalan` | Envelope respons, register tanpa token, rate limit register |
+| #8 | `feat/auth-arsalan` | Outbox relay, scheduler, maintenance, akses event, validasi production |
 
 ## Status dan Batasan
 
 Sudah berjalan:
 
-- Autentikasi, rotasi refresh token, dan logout.
-- Katalog event, tier, publish, dan pengelolaan sale control.
-- Reservasi hold, pembatalan hold, dan idempotency.
-- Health check dan Docker Compose.
+- Autentikasi, rotasi refresh token, logout, verifikasi email, dan reset password.
+- Envelope respons seragam dengan `status`, `msg`, `data` atau `error`, dan `request_id`.
+- Rate limit login, register, dan token aksi.
+- Katalog event, tier, publish, hapus tier, archive, dan pengelolaan sale control.
+- Reservasi hold, pembatalan hold, dan idempotency untuk create maupun cancel.
+- Pelepasan hold kedaluwarsa dan hold pada event yang dibatalkan.
+- Relay outbox ke antrean Asynq, scheduler expiry, dan pembersihan data kedaluwarsa.
+- Health check, Docker Compose, dan test integrasi repository termasuk uji konkurensi stok.
 
 Belum dikerjakan:
 
 - Pembayaran, webhook, refund, e-ticket, check-in, dan ulasan.
+- Consumer pembayaran dan notifikasi.
 - Waiting room dan admission pass.
 - Pengiriman email verifikasi dan reset password.
-- Worker dan scheduler masih berupa loop placeholder.
-- Uji konkurensi penuh dan load test.
+- Load test penuh dan pengujian end-to-end otomatis di CI.
 
 ## Pranala
 
