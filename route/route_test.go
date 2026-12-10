@@ -61,7 +61,7 @@ func TestRegisterRoutes(t *testing.T) {
 		[]byte("secret-test"),
 	)
 
-	route.Register(app, health, authService, eventService, bookingService)
+	route.Register(app, health, authService, eventService, bookingService, false)
 
 	registered := make(map[string]bool)
 	for _, item := range app.GetRoutes() {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/viesloxy/ngawimusical-backend/app/model"
 	"github.com/viesloxy/ngawimusical-backend/helper"
 )
 
@@ -30,14 +31,31 @@ func NewHealthService(version string, checks ...DependencyCheck) *HealthService 
 	}
 }
 
+// Live godoc
+//
+// @Summary      Liveness probe
+// @Description  Hanya memeriksa proses API hidup.
+// @Tags         health
+// @Produce      json
+// @Success      200  {object}  helper.SuccessResponse{data=model.HealthLive}
+// @Router       /health/live [get]
 func (h *HealthService) Live(c *fiber.Ctx) error {
-	return helper.OK(c, fiber.Map{
-		"status":  "ok",
-		"version": h.version,
-		"time":    time.Now().UTC(),
+	return helper.OK(c, model.HealthLive{
+		Status:  "ok",
+		Version: h.version,
+		Time:    time.Now().UTC(),
 	})
 }
 
+// Ready godoc
+//
+// @Summary      Readiness probe
+// @Description  Memeriksa PostgreSQL, Redis admission, Redis queue, dan MongoDB.
+// @Tags         health
+// @Produce      json
+// @Success      200  {object}  helper.SuccessResponse{data=model.HealthReady}
+// @Failure      503  {object}  helper.ErrorResponse  "DEPENDENCY_UNAVAILABLE"
+// @Router       /health/ready [get]
 func (h *HealthService) Ready(c *fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(c.UserContext(), 2*time.Second)
 	defer cancel()
@@ -54,11 +72,11 @@ func (h *HealthService) Ready(c *fiber.Ctx) error {
 		results[check.Name] = "up"
 	}
 
-	payload := fiber.Map{
-		"status":         "ok",
-		"version":        h.version,
-		"checks":         results,
-		"uptime_seconds": int64(time.Since(h.startedAt).Seconds()),
+	payload := model.HealthReady{
+		Status:        "ok",
+		Version:       h.version,
+		Checks:        results,
+		UptimeSeconds: int64(time.Since(h.startedAt).Seconds()),
 	}
 
 	if !ready {

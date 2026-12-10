@@ -21,12 +21,26 @@ import (
 	"github.com/viesloxy/ngawimusical-backend/app/service"
 	"github.com/viesloxy/ngawimusical-backend/config"
 	"github.com/viesloxy/ngawimusical-backend/database"
+	_ "github.com/viesloxy/ngawimusical-backend/docs" // hasil go tool swag init
 	"github.com/viesloxy/ngawimusical-backend/helper"
 	"github.com/viesloxy/ngawimusical-backend/middleware"
 	"github.com/viesloxy/ngawimusical-backend/route"
 	"github.com/viesloxy/ngawimusical-backend/worker"
 )
 
+// Informasi umum dokumentasi OpenAPI. swag membacanya dari file ini.
+//
+// @title                      NgawiMusical Backend API
+// @version                    1.0
+// @description                REST API penjualan tiket konser NgawiMusical.
+// @description                Fokus sistem: stok tidak negatif, batas tiket per akun, dan retry yang aman lewat idempotency.
+// @description                Register tidak mengembalikan token. Login adalah langkah terpisah.
+// @description                Sebagian besar endpoint memerlukan access token. Isi tombol Authorize dengan: Bearer <access_token>.
+// @BasePath                   /api/v1
+// @securityDefinitions.apikey BearerAuth
+// @in                         header
+// @name                       Authorization
+// @description                Isi dengan: Bearer <access_token>
 func main() {
 	if err := run(); err != nil {
 		slog.Error("aplikasi berhenti", "error", err)
@@ -168,7 +182,7 @@ func run() error {
 	})
 	app.Use(recover.New())
 	app.Use(middleware.RequestID())
-	route.Register(app, health, authService, eventService, bookingService)
+	route.Register(app, health, authService, eventService, bookingService, cfg.App.SwaggerEnabled)
 
 	errCh := make(chan error, 2)
 

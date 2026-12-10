@@ -33,6 +33,7 @@ type AppConfig struct {
 	TrustedProxies   string
 	CORSAllowOrigins string
 	LogLevel         string
+	SwaggerEnabled   bool
 }
 
 type DBConfig struct {
@@ -130,6 +131,9 @@ func Load() (Config, error) {
 		errs = append(errs, err)
 	}
 	if cfg.App.RequestTimeout, err = envDuration("APP_REQUEST_TIMEOUT", 3*time.Second); err != nil {
+		errs = append(errs, err)
+	}
+	if cfg.App.SwaggerEnabled, err = envBool("SWAGGER_ENABLED", false); err != nil {
 		errs = append(errs, err)
 	}
 
