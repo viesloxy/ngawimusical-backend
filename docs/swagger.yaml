@@ -1,0 +1,1642 @@
+basePath: /api/v1
+definitions:
+  helper.ErrorDetail:
+    properties:
+      code:
+        type: string
+      fields:
+        additionalProperties:
+          type: string
+        type: object
+      message:
+        type: string
+      retryable:
+        type: boolean
+    type: object
+  helper.ErrorResponse:
+    properties:
+      error:
+        $ref: '#/definitions/helper.ErrorDetail'
+      msg:
+        type: string
+      request_id:
+        type: string
+      status:
+        type: string
+    type: object
+  helper.SuccessResponse:
+    properties:
+      data: {}
+      msg:
+        type: string
+      request_id:
+        type: string
+      status:
+        type: string
+    type: object
+  model.BookingPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/model.BookingResponse'
+        type: array
+      next_cursor:
+        type: string
+    type: object
+  model.BookingResponse:
+    properties:
+      booking_code:
+        type: string
+      created_at:
+        type: string
+      currency:
+        type: string
+      event_id:
+        type: integer
+      expires_at:
+        type: string
+      id:
+        type: integer
+      quantity:
+        type: integer
+      release_at:
+        type: string
+      status:
+        type: string
+      swap_count:
+        type: integer
+      tier_id:
+        type: integer
+      total_amount:
+        type: integer
+      unit_fee_amount:
+        type: integer
+      unit_price_amount:
+        type: integer
+    type: object
+  model.CancelEventRequest:
+    properties:
+      reason:
+        example: Cuaca tidak memungkinkan
+        maxLength: 500
+        minLength: 3
+        type: string
+    required:
+    - reason
+    type: object
+  model.CreateBookingRequest:
+    properties:
+      event_id:
+        minimum: 1
+        type: integer
+      quantity:
+        maximum: 4
+        minimum: 1
+        type: integer
+      tier_id:
+        minimum: 1
+        type: integer
+    required:
+    - event_id
+    - quantity
+    - tier_id
+    type: object
+  model.CreateEventRequest:
+    properties:
+      ends_at:
+        type: string
+      max_tickets_per_user:
+        maximum: 10
+        minimum: 1
+        type: integer
+      sale_close_at:
+        type: string
+      sale_open_at:
+        type: string
+      starts_at:
+        type: string
+      title:
+        maxLength: 150
+        minLength: 3
+        type: string
+      venue:
+        maxLength: 150
+        minLength: 3
+        type: string
+      venue_capacity:
+        minimum: 1
+        type: integer
+    required:
+    - ends_at
+    - max_tickets_per_user
+    - sale_close_at
+    - sale_open_at
+    - starts_at
+    - title
+    - venue
+    - venue_capacity
+    type: object
+  model.CreateTierRequest:
+    properties:
+      code:
+        maxLength: 40
+        minLength: 1
+        type: string
+      fee_amount:
+        minimum: 0
+        type: integer
+      name:
+        maxLength: 100
+        minLength: 1
+        type: string
+      price_amount:
+        minimum: 1
+        type: integer
+      quota:
+        minimum: 0
+        type: integer
+    required:
+    - code
+    - name
+    - price_amount
+    - quota
+    type: object
+  model.Event:
+    properties:
+      code:
+        type: string
+      created_at:
+        type: string
+      ends_at:
+        type: string
+      id:
+        type: integer
+      max_tickets_per_user:
+        type: integer
+      organizer_id:
+        type: integer
+      queue_epoch:
+        type: integer
+      sale_close_at:
+        type: string
+      sale_control:
+        type: string
+      sale_open_at:
+        type: string
+      starts_at:
+        type: string
+      status:
+        type: string
+      title:
+        type: string
+      updated_at:
+        type: string
+      venue:
+        type: string
+      venue_capacity:
+        type: integer
+      version:
+        type: integer
+    type: object
+  model.EventListResponse:
+    properties:
+      code:
+        type: string
+      created_at:
+        type: string
+      ends_at:
+        type: string
+      id:
+        type: integer
+      sale_close_at:
+        type: string
+      sale_open_at:
+        type: string
+      starts_at:
+        type: string
+      status:
+        type: string
+      title:
+        type: string
+      venue:
+        type: string
+      venue_capacity:
+        type: integer
+    type: object
+  model.EventPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/model.EventListResponse'
+        type: array
+      next_cursor:
+        type: string
+    type: object
+  model.ForgotPasswordRequest:
+    properties:
+      email:
+        maxLength: 120
+        type: string
+    required:
+    - email
+    type: object
+  model.HealthLive:
+    properties:
+      status:
+        example: ok
+        type: string
+      time:
+        type: string
+      version:
+        example: dev
+        type: string
+    type: object
+  model.HealthReady:
+    properties:
+      checks:
+        additionalProperties:
+          type: string
+        type: object
+      status:
+        example: ok
+        type: string
+      uptime_seconds:
+        example: 120
+        type: integer
+      version:
+        example: dev
+        type: string
+    type: object
+  model.LoginRequest:
+    properties:
+      email:
+        maxLength: 120
+        type: string
+      password:
+        maxLength: 72
+        type: string
+    required:
+    - email
+    - password
+    type: object
+  model.LogoutRequest:
+    properties:
+      refresh_token:
+        type: string
+    required:
+    - refresh_token
+    type: object
+  model.ProfileResponse:
+    properties:
+      email:
+        type: string
+      id:
+        type: integer
+      role:
+        type: string
+      username:
+        type: string
+    type: object
+  model.RefreshRequest:
+    properties:
+      refresh_token:
+        type: string
+    required:
+    - refresh_token
+    type: object
+  model.RegisterRequest:
+    properties:
+      email:
+        maxLength: 120
+        type: string
+      password:
+        maxLength: 72
+        minLength: 8
+        type: string
+      username:
+        maxLength: 50
+        minLength: 3
+        type: string
+    required:
+    - email
+    - password
+    - username
+    type: object
+  model.RegisterState:
+    properties:
+      state:
+        example: CREATED
+        type: string
+    type: object
+  model.ResetPasswordRequest:
+    properties:
+      new_password:
+        maxLength: 72
+        minLength: 8
+        type: string
+      token:
+        type: string
+    required:
+    - new_password
+    - token
+    type: object
+  model.TicketTier:
+    properties:
+      code:
+        type: string
+      created_at:
+        type: string
+      event_id:
+        type: integer
+      fee_amount:
+        type: integer
+      held_count:
+        type: integer
+      id:
+        type: integer
+      name:
+        type: string
+      price_amount:
+        type: integer
+      quota:
+        type: integer
+      retired_count:
+        type: integer
+      sold_count:
+        type: integer
+      updated_at:
+        type: string
+      version:
+        type: integer
+    type: object
+  model.TierResponse:
+    properties:
+      available_count:
+        type: integer
+      code:
+        type: string
+      created_at:
+        type: string
+      event_id:
+        type: integer
+      fee_amount:
+        type: integer
+      id:
+        type: integer
+      name:
+        type: string
+      price_amount:
+        type: integer
+      quota:
+        type: integer
+      status:
+        type: string
+    type: object
+  model.TokenResponse:
+    properties:
+      access_token:
+        type: string
+      expires_at:
+        description: RFC 3339 UTC, sesuai kontrak waktu
+        type: string
+      expires_in:
+        description: detik, seperti konvensi Google OAuth 2.0
+        type: integer
+      refresh_token:
+        type: string
+    type: object
+  model.UpdateEventRequest:
+    properties:
+      ends_at:
+        type: string
+      max_tickets_per_user:
+        description: MaxTicketsPerUser mengikuti CHECK database (1 sampai 10) dan
+          dibekukan saat publish.
+        maximum: 10
+        minimum: 1
+        type: integer
+      sale_close_at:
+        type: string
+      sale_open_at:
+        type: string
+      starts_at:
+        type: string
+      title:
+        maxLength: 150
+        minLength: 3
+        type: string
+      venue:
+        maxLength: 150
+        minLength: 3
+        type: string
+      venue_capacity:
+        minimum: 1
+        type: integer
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - version
+    type: object
+  model.UpdateTierRequest:
+    properties:
+      fee_amount:
+        minimum: 0
+        type: integer
+      name:
+        maxLength: 100
+        minLength: 1
+        type: string
+      price_amount:
+        minimum: 1
+        type: integer
+      quota:
+        minimum: 0
+        type: integer
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - version
+    type: object
+  model.VerifyEmailRequest:
+    properties:
+      token:
+        type: string
+    required:
+    - token
+    type: object
+info:
+  contact: {}
+  description: |-
+    REST API penjualan tiket konser NgawiMusical.
+    Fokus sistem: stok tidak negatif, batas tiket per akun, dan retry yang aman lewat idempotency.
+    Register tidak mengembalikan token. Login adalah langkah terpisah.
+    Sebagian besar endpoint memerlukan access token. Isi tombol Authorize dengan: Bearer <access_token>.
+  title: NgawiMusical Backend API
+  version: "1.0"
+paths:
+  /auth/login:
+    post:
+      consumes:
+      - application/json
+      description: Dibatasi per pasangan email dan IP, serta per IP. Access token
+        berlaku 15 menit dan refresh token diputar.
+      parameters:
+      - description: Email dan password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.LoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.TokenResponse'
+              type: object
+        "401":
+          description: Email atau password salah
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "429":
+          description: Terlalu banyak percobaan login
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Login dan mendapatkan pasangan token
+      tags:
+      - auth
+  /auth/logout:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Refresh token yang akan dicabut
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.LogoutRequest'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Sesi dicabut, tanpa body
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Mencabut sesi
+      tags:
+      - auth
+  /auth/me:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.ProfileResponse'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Profil pengguna yang sedang login
+      tags:
+      - auth
+  /auth/password/forgot:
+    post:
+      consumes:
+      - application/json
+      description: Selalu 204, termasuk untuk email yang tidak terdaftar, agar tidak
+        bisa dipakai menebak akun.
+      parameters:
+      - description: Email akun
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.ForgotPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Permintaan diterima, tanpa body
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Meminta token reset password
+      tags:
+      - auth
+  /auth/password/reset:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Token dan password baru
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.ResetPasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Password diubah, tanpa body
+        "400":
+          description: Token tidak valid
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Mengatur ulang password dengan token
+      tags:
+      - auth
+  /auth/refresh:
+    post:
+      consumes:
+      - application/json
+      description: Refresh token lama langsung dicabut. Replay token lama mencabut
+        seluruh keluarga sesi.
+      parameters:
+      - description: Refresh token
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.RefreshRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.TokenResponse'
+              type: object
+        "401":
+          description: Refresh token tidak valid atau sudah dicabut
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Menukar refresh token dengan pasangan token baru
+      tags:
+      - auth
+  /auth/register:
+    post:
+      consumes:
+      - application/json
+      description: Register tidak mengembalikan token. Respons 201 berisi state CREATED
+        dan header Location ke halaman status.
+      parameters:
+      - description: Username, email, dan password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.RegisterRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location:
+              description: URL halaman status pendaftaran
+              type: string
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.RegisterState'
+              type: object
+        "400":
+          description: Body bukan JSON yang valid
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: Email atau username sudah dipakai
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Validasi gagal
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "429":
+          description: Terlalu banyak percobaan register
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Mendaftarkan akun attendee baru
+      tags:
+      - auth
+  /auth/register/created:
+    get:
+      description: Hanya berisi status. Tidak ada token pada respons ini.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.RegisterState'
+              type: object
+      summary: Halaman status setelah pendaftaran
+      tags:
+      - auth
+  /auth/verify-email:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Token verifikasi
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.VerifyEmailRequest'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Email terverifikasi, tanpa body
+        "400":
+          description: Token tidak valid atau sudah dipakai
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Konfirmasi email dengan token
+      tags:
+      - auth
+  /auth/verify-email/request:
+    post:
+      description: Selalu 204 agar tidak membocorkan apakah akun atau token ada. Pengiriman
+        email belum tersedia.
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Permintaan diterima, tanpa body
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Meminta token verifikasi email
+      tags:
+      - auth
+  /bookings:
+    get:
+      description: Paginasi cursor. Kirim next_cursor dari respons sebelumnya.
+      parameters:
+      - default: 20
+        description: Jumlah per halaman, 1 sampai 100
+        in: query
+        name: limit
+        type: integer
+      - description: Cursor halaman berikutnya
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.BookingPage'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Daftar booking milik pengguna yang login
+      tags:
+      - bookings
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Mengurangi stok secara atomik dengan conditional update. Idempotency-Key wajib 16 sampai 128 karakter.
+        Kode error 409: SOLD_OUT, USER_LIMIT_EXCEEDED, IDEMPOTENCY_KEY_REUSED, OPERATION_IN_PROGRESS, SALE_NOT_ACTIVE.
+      parameters:
+      - description: Kunci idempotensi, 16 sampai 128 karakter
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Event, tier, dan jumlah tiket
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateBookingRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.BookingResponse'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: Stok habis, batas akun, atau konflik status
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Validasi atau Idempotency-Key tidak valid
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "503":
+          description: SYSTEM_BUSY, boleh diulang
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Membuat hold tiket
+      tags:
+      - bookings
+  /bookings/{id}:
+    get:
+      description: Booking milik pengguna lain dijawab 404 agar keberadaannya tidak
+        bocor.
+      parameters:
+      - description: ID booking
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.BookingResponse'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Detail booking milik sendiri
+      tags:
+      - bookings
+  /bookings/{id}/cancel:
+    post:
+      description: Idempotency-Key wajib. Key yang sama mengembalikan hasil yang sama.
+        Key baru pada booking yang sudah batal menghasilkan 409.
+      parameters:
+      - description: ID booking
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Kunci idempotensi, 16 sampai 128 karakter
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.BookingResponse'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: BOOKING_NOT_CANCELLABLE atau konflik idempotensi
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Membatalkan hold
+      tags:
+      - bookings
+  /events:
+    get:
+      description: Paginasi memakai cursor bertanda tangan. Kirim next_cursor dari
+        respons sebelumnya.
+      parameters:
+      - default: 20
+        description: Jumlah per halaman, 1 sampai 100
+        in: query
+        name: limit
+        type: integer
+      - description: Cursor halaman berikutnya
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.EventPage'
+              type: object
+        "422":
+          description: Cursor tidak valid
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Daftar event yang sudah dipublikasikan
+      tags:
+      - events
+    post:
+      consumes:
+      - application/json
+      description: Hanya organizer atau admin. Event baru berstatus DRAFT dengan sale
+        control ENABLED.
+      parameters:
+      - description: Data event
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateEventRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Membuat draft event
+      tags:
+      - events
+  /events/{id}:
+    get:
+      description: Event PUBLISHED boleh dilihat siapa saja. Status lain hanya untuk
+        pemilik atau admin.
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: ID bukan angka
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Detail event
+      tags:
+      - events
+    patch:
+      consumes:
+      - application/json
+      description: Memakai optimistic locking. Kirim version terakhir yang dilihat.
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Field yang diubah dan version
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateEventRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: VERSION_CONFLICT atau konfigurasi dibekukan
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Mengubah draft event
+      tags:
+      - events
+  /events/{id}/archive:
+    post:
+      description: Hanya event DRAFT yang bisa diarsipkan.
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: INVALID_STATE_TRANSITION
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Mengarsipkan draft event
+      tags:
+      - events
+  /events/{id}/cancel:
+    post:
+      consumes:
+      - application/json
+      description: Hanya organizer pemilik atau admin. Respons 202 karena pembatalan
+        booking diproses menyusul lewat outbox dan scheduler.
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Alasan pembatalan
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.CancelEventRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: INVALID_STATE_TRANSITION
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Membatalkan event
+      tags:
+      - events
+  /events/{id}/close:
+    post:
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Menutup penjualan secara permanen
+      tags:
+      - events
+  /events/{id}/complete:
+    post:
+      description: Hanya boleh setelah ends_at terlewati.
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Menandai event selesai
+      tags:
+      - events
+  /events/{id}/pause:
+    post:
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Menghentikan penjualan sementara
+      tags:
+      - events
+  /events/{id}/publish:
+    post:
+      description: Event wajib punya minimal satu tier, harga di atas nol, total kuota
+        tidak melebihi kapasitas venue, dan penjualan tutup minimal 12 menit sebelum
+        konser.
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: INVALID_STATE_TRANSITION
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Aturan publish tidak terpenuhi
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Mempublikasikan draft event
+      tags:
+      - events
+  /events/{id}/resume:
+    post:
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.Event'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Melanjutkan penjualan
+      tags:
+      - events
+  /events/{id}/tiers:
+    get:
+      description: Menampilkan harga, kuota, sisa stok, dan status ketersediaan.
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/model.TierResponse'
+                  type: array
+              type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Daftar tier sebuah event
+      tags:
+      - events
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID event
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Data tier
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.CreateTierRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.TicketTier'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: Kode tier sudah dipakai atau event bukan draft
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Menambah tier pada draft event
+      tags:
+      - events
+  /health/live:
+    get:
+      description: Hanya memeriksa proses API hidup.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.HealthLive'
+              type: object
+      summary: Liveness probe
+      tags:
+      - health
+  /health/ready:
+    get:
+      description: Memeriksa PostgreSQL, Redis admission, Redis queue, dan MongoDB.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.HealthReady'
+              type: object
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      summary: Readiness probe
+      tags:
+      - health
+  /tiers/{id}:
+    delete:
+      description: Dipakai untuk memperbaiki kode tier yang salah ketik. Event yang
+        sudah published membekukan konfigurasi.
+      parameters:
+      - description: ID tier
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Tier dihapus, tanpa body
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: EVENT_CONFIGURATION_FROZEN
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Menghapus tier pada draft event
+      tags:
+      - events
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: ID tier
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Field yang diubah dan version
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/model.UpdateTierRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/helper.SuccessResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.TicketTier'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "409":
+          description: VERSION_CONFLICT atau konfigurasi dibekukan
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Mengubah tier pada draft event
+      tags:
+      - events
+securityDefinitions:
+  BearerAuth:
+    description: 'Isi dengan: Bearer <access_token>'
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

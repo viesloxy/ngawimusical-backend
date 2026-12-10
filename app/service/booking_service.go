@@ -37,6 +37,24 @@ func (s *BookingService) Register(router fiber.Router, g middleware.Guards) {
 }
 
 // CreateHold menangani POST /api/v1/bookings.
+// CreateHold godoc
+//
+// @Summary      Membuat hold tiket
+// @Description  Mengurangi stok secara atomik dengan conditional update. Idempotency-Key wajib 16 sampai 128 karakter.
+// @Description  Kode error 409: SOLD_OUT, USER_LIMIT_EXCEEDED, IDEMPOTENCY_KEY_REUSED, OPERATION_IN_PROGRESS, SALE_NOT_ACTIVE.
+// @Tags         bookings
+// @Accept       json
+// @Produce      json
+// @Param        Idempotency-Key  header  string                     true  "Kunci idempotensi, 16 sampai 128 karakter"
+// @Param        body             body    model.CreateBookingRequest  true  "Event, tier, dan jumlah tiket"
+// @Success      201              {object}  helper.SuccessResponse{data=model.BookingResponse}
+// @Failure      401              {object}  helper.ErrorResponse
+// @Failure      404              {object}  helper.ErrorResponse
+// @Failure      409              {object}  helper.ErrorResponse  "Stok habis, batas akun, atau konflik status"
+// @Failure      422              {object}  helper.ErrorResponse  "Validasi atau Idempotency-Key tidak valid"
+// @Failure      503              {object}  helper.ErrorResponse  "SYSTEM_BUSY, boleh diulang"
+// @Security     BearerAuth
+// @Router       /bookings [post]
 func (s *BookingService) CreateHold(c *fiber.Ctx) error {
 	actor, ok := middleware.GetActor(c)
 	if !ok {
@@ -88,6 +106,19 @@ func (s *BookingService) CreateHold(c *fiber.Ctx) error {
 }
 
 // GetBooking menangani GET /api/v1/bookings/:id.
+// GetBooking godoc
+//
+// @Summary      Detail booking milik sendiri
+// @Description  Booking milik pengguna lain dijawab 404 agar keberadaannya tidak bocor.
+// @Tags         bookings
+// @Produce      json
+// @Param        id  path  int  true  "ID booking"
+// @Success      200  {object}  helper.SuccessResponse{data=model.BookingResponse}
+// @Failure      401  {object}  helper.ErrorResponse
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      422  {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /bookings/{id} [get]
 func (s *BookingService) GetBooking(c *fiber.Ctx) error {
 	actor, ok := middleware.GetActor(c)
 	if !ok {
@@ -108,6 +139,19 @@ func (s *BookingService) GetBooking(c *fiber.Ctx) error {
 }
 
 // ListBookings menangani GET /api/v1/bookings.
+// ListBookings godoc
+//
+// @Summary      Daftar booking milik pengguna yang login
+// @Description  Paginasi cursor. Kirim next_cursor dari respons sebelumnya.
+// @Tags         bookings
+// @Produce      json
+// @Param        limit   query  int     false  "Jumlah per halaman, 1 sampai 100"  default(20)
+// @Param        cursor  query  string  false  "Cursor halaman berikutnya"
+// @Success      200     {object}  helper.SuccessResponse{data=model.BookingPage}
+// @Failure      401     {object}  helper.ErrorResponse
+// @Failure      422     {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /bookings [get]
 func (s *BookingService) ListBookings(c *fiber.Ctx) error {
 	actor, ok := middleware.GetActor(c)
 	if !ok {
@@ -133,9 +177,7 @@ func (s *BookingService) ListBookings(c *fiber.Ctx) error {
 		return err
 	}
 
-	result := fiber.Map{
-		"items": bookings,
-	}
+	page := model.BookingPage{Items: bookings}
 
 	if len(bookings) == limit {
 		last := bookings[len(bookings)-1]
@@ -144,14 +186,29 @@ func (s *BookingService) ListBookings(c *fiber.Ctx) error {
 			ID:        last.ID,
 		})
 		if err == nil {
-			result["next_cursor"] = nextCursor
+			page.NextCursor = nextCursor
 		}
 	}
 
-	return helper.OK(c, result)
+	return helper.OK(c, page)
 }
 
 // CancelHold menangani POST /api/v1/bookings/:id/cancel.
+// CancelHold godoc
+//
+// @Summary      Membatalkan hold
+// @Description  Idempotency-Key wajib. Key yang sama mengembalikan hasil yang sama. Key baru pada booking yang sudah batal menghasilkan 409.
+// @Tags         bookings
+// @Produce      json
+// @Param        id               path    int     true  "ID booking"
+// @Param        Idempotency-Key  header  string  true  "Kunci idempotensi, 16 sampai 128 karakter"
+// @Success      200              {object}  helper.SuccessResponse{data=model.BookingResponse}
+// @Failure      401              {object}  helper.ErrorResponse
+// @Failure      404              {object}  helper.ErrorResponse
+// @Failure      409              {object}  helper.ErrorResponse  "BOOKING_NOT_CANCELLABLE atau konflik idempotensi"
+// @Failure      422              {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /bookings/{id}/cancel [post]
 func (s *BookingService) CancelHold(c *fiber.Ctx) error {
 	actor, ok := middleware.GetActor(c)
 	if !ok {

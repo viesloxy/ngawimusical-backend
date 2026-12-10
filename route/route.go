@@ -2,6 +2,7 @@ package route
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/swagger"
 
 	"github.com/viesloxy/ngawimusical-backend/app/service"
 	"github.com/viesloxy/ngawimusical-backend/middleware"
@@ -15,7 +16,14 @@ func Register(
 	auth *service.AuthService,
 	event *service.EventService,
 	booking *service.BookingService,
+	enableSwagger bool,
 ) {
+	if enableSwagger {
+		// Dokumentasi interaktif: http://localhost:8080/swagger/index.html
+		// Dimatikan secara bawaan karena dokumentasi lengkap memudahkan penyerang.
+		app.Get("/swagger/*", swagger.HandlerDefault)
+	}
+
 	app.Get("/health/live", health.Live)
 	app.Get("/health/ready", health.Ready)
 

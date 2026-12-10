@@ -177,6 +177,28 @@ go run . -role=api
 
 Migrasi berjalan otomatis saat aplikasi start dan dilindungi advisory lock agar aman ketika API, worker, dan scheduler start bersamaan.
 
+Dokumentasi API bisa dinyalakan dengan `SWAGGER_ENABLED=true`. Lihat bagian Dokumentasi API di bawah.
+
+## Dokumentasi API
+
+Dokumentasi OpenAPI dibuat dari anotasi di handler dengan `swaggo/swag`. Hasil generate ada di folder `docs/` dan ikut di-commit karena dibutuhkan saat build.
+
+Menyalakan Swagger UI:
+
+```bash
+SWAGGER_ENABLED=true docker compose up -d --build api
+```
+
+Buka `http://localhost:8080/swagger/index.html`. Tombol Authorize memakai skema `BearerAuth`, isinya `Bearer <access_token>`.
+
+Menghasilkan ulang dokumentasi setelah anotasi berubah:
+
+```bash
+go tool swag init -g main.go -o docs
+```
+
+Swagger dimatikan secara bawaan. Di production halaman ini sebaiknya tetap mati karena dokumentasi lengkap memudahkan penyerang memetakan API.
+
 ## Pengujian
 
 ```bash

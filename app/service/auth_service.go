@@ -48,6 +48,16 @@ func (s *AuthService) Register(router fiber.Router) {
 // RequestEmailVerification menangani POST /api/v1/auth/verify-email/request.
 // Respons 204 untuk alur token aksi tidak membocorkan apakah akun atau token ada.
 // Token mentah belum dikirim ke user karena layanan email belum ada; usecase hanya mengembalikannya ke pemanggil.
+// RequestEmailVerification godoc
+//
+// @Summary      Meminta token verifikasi email
+// @Description  Selalu 204 agar tidak membocorkan apakah akun atau token ada. Pengiriman email belum tersedia.
+// @Tags         auth
+// @Produce      json
+// @Success      204  "Permintaan diterima, tanpa body"
+// @Failure      401  {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /auth/verify-email/request [post]
 func (s *AuthService) RequestEmailVerification(c *fiber.Ctx) error {
 	actor, ok := middleware.GetActor(c)
 	if !ok {
@@ -60,6 +70,17 @@ func (s *AuthService) RequestEmailVerification(c *fiber.Ctx) error {
 }
 
 // ConfirmEmail menangani POST /api/v1/auth/verify-email.
+// ConfirmEmail godoc
+//
+// @Summary      Konfirmasi email dengan token
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        body  body  model.VerifyEmailRequest  true  "Token verifikasi"
+// @Success      204   "Email terverifikasi, tanpa body"
+// @Failure      400   {object}  helper.ErrorResponse  "Token tidak valid atau sudah dipakai"
+// @Failure      422   {object}  helper.ErrorResponse
+// @Router       /auth/verify-email [post]
 func (s *AuthService) ConfirmEmail(c *fiber.Ctx) error {
 	var req model.VerifyEmailRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -75,6 +96,18 @@ func (s *AuthService) ConfirmEmail(c *fiber.Ctx) error {
 }
 
 // ForgotPassword menangani POST /api/v1/auth/password/forgot.
+// ForgotPassword godoc
+//
+// @Summary      Meminta token reset password
+// @Description  Selalu 204, termasuk untuk email yang tidak terdaftar, agar tidak bisa dipakai menebak akun.
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        body  body  model.ForgotPasswordRequest  true  "Email akun"
+// @Success      204   "Permintaan diterima, tanpa body"
+// @Failure      422   {object}  helper.ErrorResponse
+// @Failure      429   {object}  helper.ErrorResponse
+// @Router       /auth/password/forgot [post]
 func (s *AuthService) ForgotPassword(c *fiber.Ctx) error {
 	var req model.ForgotPasswordRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -101,6 +134,17 @@ func (s *AuthService) ForgotPassword(c *fiber.Ctx) error {
 }
 
 // ResetPassword menangani POST /api/v1/auth/password/reset.
+// ResetPassword godoc
+//
+// @Summary      Mengatur ulang password dengan token
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        body  body  model.ResetPasswordRequest  true  "Token dan password baru"
+// @Success      204   "Password diubah, tanpa body"
+// @Failure      400   {object}  helper.ErrorResponse  "Token tidak valid"
+// @Failure      422   {object}  helper.ErrorResponse
+// @Router       /auth/password/reset [post]
 func (s *AuthService) ResetPassword(c *fiber.Ctx) error {
 	var req model.ResetPasswordRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -116,6 +160,21 @@ func (s *AuthService) ResetPassword(c *fiber.Ctx) error {
 }
 
 // RegisterUser menangani POST /api/v1/auth/register.
+// RegisterUser godoc
+//
+// @Summary      Mendaftarkan akun attendee baru
+// @Description  Register tidak mengembalikan token. Respons 201 berisi state CREATED dan header Location ke halaman status.
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        body  body  model.RegisterRequest  true  "Username, email, dan password"
+// @Success      201   {object}  helper.SuccessResponse{data=model.RegisterState}
+// @Header       201   {string}  Location  "URL halaman status pendaftaran"
+// @Failure      400   {object}  helper.ErrorResponse  "Body bukan JSON yang valid"
+// @Failure      409   {object}  helper.ErrorResponse  "Email atau username sudah dipakai"
+// @Failure      422   {object}  helper.ErrorResponse  "Validasi gagal"
+// @Failure      429   {object}  helper.ErrorResponse  "Terlalu banyak percobaan register"
+// @Router       /auth/register [post]
 func (s *AuthService) RegisterUser(c *fiber.Ctx) error {
 	var req model.RegisterRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -130,15 +189,35 @@ func (s *AuthService) RegisterUser(c *fiber.Ctx) error {
 	}
 	// Tanpa token: user harus login. Respons hanya menunjuk ke halaman status pendaftaran.
 	c.Set(fiber.HeaderLocation, registeredPath)
-	return helper.Created(c, fiber.Map{"state": "CREATED"})
+	return helper.Created(c, model.RegisterState{State: "CREATED"})
 }
 
 // RegisteredStatus menangani GET /api/v1/auth/register/created. Hanya berisi status, tanpa token.
+// RegisteredStatus godoc
+//
+// @Summary      Halaman status setelah pendaftaran
+// @Description  Hanya berisi status. Tidak ada token pada respons ini.
+// @Tags         auth
+// @Produce      json
+// @Success      200  {object}  helper.SuccessResponse{data=model.RegisterState}
+// @Router       /auth/register/created [get]
 func (s *AuthService) RegisteredStatus(c *fiber.Ctx) error {
-	return helper.OK(c, fiber.Map{"state": "CREATED"})
+	return helper.OK(c, model.RegisterState{State: "CREATED"})
 }
 
 // Login menangani POST /api/v1/auth/login.
+// Login godoc
+//
+// @Summary      Login dan mendapatkan pasangan token
+// @Description  Dibatasi per pasangan email dan IP, serta per IP. Access token berlaku 15 menit dan refresh token diputar.
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        body  body  model.LoginRequest  true  "Email dan password"
+// @Success      200   {object}  helper.SuccessResponse{data=model.TokenResponse}
+// @Failure      401   {object}  helper.ErrorResponse  "Email atau password salah"
+// @Failure      429   {object}  helper.ErrorResponse  "Terlalu banyak percobaan login"
+// @Router       /auth/login [post]
 func (s *AuthService) Login(c *fiber.Ctx) error {
 	var req model.LoginRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -164,6 +243,17 @@ func (s *AuthService) Login(c *fiber.Ctx) error {
 }
 
 // Refresh menangani POST /api/v1/auth/refresh.
+// Refresh godoc
+//
+// @Summary      Menukar refresh token dengan pasangan token baru
+// @Description  Refresh token lama langsung dicabut. Replay token lama mencabut seluruh keluarga sesi.
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        body  body  model.RefreshRequest  true  "Refresh token"
+// @Success      200   {object}  helper.SuccessResponse{data=model.TokenResponse}
+// @Failure      401   {object}  helper.ErrorResponse  "Refresh token tidak valid atau sudah dicabut"
+// @Router       /auth/refresh [post]
 func (s *AuthService) Refresh(c *fiber.Ctx) error {
 	var req model.RefreshRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -181,6 +271,16 @@ func (s *AuthService) Refresh(c *fiber.Ctx) error {
 }
 
 // Logout menangani POST /api/v1/auth/logout.
+// Logout godoc
+//
+// @Summary      Mencabut sesi
+// @Tags         auth
+// @Accept       json
+// @Produce      json
+// @Param        body  body  model.LogoutRequest  true  "Refresh token yang akan dicabut"
+// @Success      204   "Sesi dicabut, tanpa body"
+// @Failure      400   {object}  helper.ErrorResponse
+// @Router       /auth/logout [post]
 func (s *AuthService) Logout(c *fiber.Ctx) error {
 	var req model.LogoutRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -197,6 +297,15 @@ func (s *AuthService) Logout(c *fiber.Ctx) error {
 }
 
 // Profile menangani GET /api/v1/auth/me.
+// Profile godoc
+//
+// @Summary      Profil pengguna yang sedang login
+// @Tags         auth
+// @Produce      json
+// @Success      200  {object}  helper.SuccessResponse{data=model.ProfileResponse}
+// @Failure      401  {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /auth/me [get]
 func (s *AuthService) Profile(c *fiber.Ctx) error {
 	actor, ok := middleware.GetActor(c)
 	if !ok {

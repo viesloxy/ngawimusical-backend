@@ -50,6 +50,21 @@ func (s *EventService) Register(router fiber.Router, g middleware.Guards) {
 }
 
 // CreateEvent menangani POST /api/v1/events.
+// CreateEvent godoc
+//
+// @Summary      Membuat draft event
+// @Description  Hanya organizer atau admin. Event baru berstatus DRAFT dengan sale control ENABLED.
+// @Tags         events
+// @Accept       json
+// @Produce      json
+// @Param        body  body  model.CreateEventRequest  true  "Data event"
+// @Success      201   {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      400   {object}  helper.ErrorResponse
+// @Failure      401   {object}  helper.ErrorResponse
+// @Failure      403   {object}  helper.ErrorResponse
+// @Failure      422   {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /events [post]
 func (s *EventService) CreateEvent(c *fiber.Ctx) error {
 	actor, ok := middleware.GetActor(c)
 	if !ok {
@@ -75,6 +90,17 @@ func (s *EventService) CreateEvent(c *fiber.Ctx) error {
 }
 
 // GetEvent menangani GET /api/v1/events/:id.
+// GetEvent godoc
+//
+// @Summary      Detail event
+// @Description  Event PUBLISHED boleh dilihat siapa saja. Status lain hanya untuk pemilik atau admin.
+// @Tags         events
+// @Produce      json
+// @Param        id  path  int  true  "ID event"
+// @Success      200  {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      422  {object}  helper.ErrorResponse  "ID bukan angka"
+// @Router       /events/{id} [get]
 func (s *EventService) GetEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -103,6 +129,17 @@ func canViewEvent(c *fiber.Ctx, event *model.Event) bool {
 }
 
 // ListPublishedEvents menangani GET /api/v1/events.
+// ListPublishedEvents godoc
+//
+// @Summary      Daftar event yang sudah dipublikasikan
+// @Description  Paginasi memakai cursor bertanda tangan. Kirim next_cursor dari respons sebelumnya.
+// @Tags         events
+// @Produce      json
+// @Param        limit   query  int     false  "Jumlah per halaman, 1 sampai 100"  default(20)
+// @Param        cursor  query  string  false  "Cursor halaman berikutnya"
+// @Success      200     {object}  helper.SuccessResponse{data=model.EventPage}
+// @Failure      422     {object}  helper.ErrorResponse  "Cursor tidak valid"
+// @Router       /events [get]
 func (s *EventService) ListPublishedEvents(c *fiber.Ctx) error {
 	limit, _ := strconv.Atoi(c.Query("limit", "20"))
 	if limit <= 0 || limit > 100 {
@@ -128,9 +165,7 @@ func (s *EventService) ListPublishedEvents(c *fiber.Ctx) error {
 		responses[i] = toEventListResponse(e)
 	}
 
-	result := fiber.Map{
-		"items": responses,
-	}
+	page := model.EventPage{Items: responses}
 
 	if len(events) == limit {
 		last := events[len(events)-1]
@@ -139,14 +174,31 @@ func (s *EventService) ListPublishedEvents(c *fiber.Ctx) error {
 			ID:        last.ID,
 		})
 		if err == nil {
-			result["next_cursor"] = nextCursor
+			page.NextCursor = nextCursor
 		}
 	}
 
-	return helper.OK(c, result)
+	return helper.OK(c, page)
 }
 
 // UpdateEvent menangani PATCH /api/v1/events/:id.
+// UpdateEvent godoc
+//
+// @Summary      Mengubah draft event
+// @Description  Memakai optimistic locking. Kirim version terakhir yang dilihat.
+// @Tags         events
+// @Accept       json
+// @Produce      json
+// @Param        id    path  int                      true  "ID event"
+// @Param        body  body  model.UpdateEventRequest  true  "Field yang diubah dan version"
+// @Success      200   {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      401   {object}  helper.ErrorResponse
+// @Failure      403   {object}  helper.ErrorResponse
+// @Failure      404   {object}  helper.ErrorResponse
+// @Failure      409   {object}  helper.ErrorResponse  "VERSION_CONFLICT atau konfigurasi dibekukan"
+// @Failure      422   {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /events/{id} [patch]
 func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -173,6 +225,22 @@ func (s *EventService) UpdateEvent(c *fiber.Ctx) error {
 }
 
 // CreateTier menangani POST /api/v1/events/:id/tiers.
+// CreateTier godoc
+//
+// @Summary      Menambah tier pada draft event
+// @Tags         events
+// @Accept       json
+// @Produce      json
+// @Param        id    path  int                     true  "ID event"
+// @Param        body  body  model.CreateTierRequest  true  "Data tier"
+// @Success      201   {object}  helper.SuccessResponse{data=model.TicketTier}
+// @Failure      401   {object}  helper.ErrorResponse
+// @Failure      403   {object}  helper.ErrorResponse
+// @Failure      404   {object}  helper.ErrorResponse
+// @Failure      409   {object}  helper.ErrorResponse  "Kode tier sudah dipakai atau event bukan draft"
+// @Failure      422   {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /events/{id}/tiers [post]
 func (s *EventService) CreateTier(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -199,6 +267,22 @@ func (s *EventService) CreateTier(c *fiber.Ctx) error {
 }
 
 // UpdateTier menangani PATCH /api/v1/tiers/:id.
+// UpdateTier godoc
+//
+// @Summary      Mengubah tier pada draft event
+// @Tags         events
+// @Accept       json
+// @Produce      json
+// @Param        id    path  int                     true  "ID tier"
+// @Param        body  body  model.UpdateTierRequest  true  "Field yang diubah dan version"
+// @Success      200   {object}  helper.SuccessResponse{data=model.TicketTier}
+// @Failure      401   {object}  helper.ErrorResponse
+// @Failure      403   {object}  helper.ErrorResponse
+// @Failure      404   {object}  helper.ErrorResponse
+// @Failure      409   {object}  helper.ErrorResponse  "VERSION_CONFLICT atau konfigurasi dibekukan"
+// @Failure      422   {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /tiers/{id} [patch]
 func (s *EventService) UpdateTier(c *fiber.Ctx) error {
 	tierID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -225,6 +309,17 @@ func (s *EventService) UpdateTier(c *fiber.Ctx) error {
 }
 
 // ListTiers menangani GET /api/v1/events/:id/tiers.
+// ListTiers godoc
+//
+// @Summary      Daftar tier sebuah event
+// @Description  Menampilkan harga, kuota, sisa stok, dan status ketersediaan.
+// @Tags         events
+// @Produce      json
+// @Param        id  path  int  true  "ID event"
+// @Success      200  {object}  helper.SuccessResponse{data=[]model.TierResponse}
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      422  {object}  helper.ErrorResponse
+// @Router       /events/{id}/tiers [get]
 func (s *EventService) ListTiers(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -253,6 +348,21 @@ func (s *EventService) ListTiers(c *fiber.Ctx) error {
 }
 
 // PublishEvent menangani POST /api/v1/events/:id/publish.
+// PublishEvent godoc
+//
+// @Summary      Mempublikasikan draft event
+// @Description  Event wajib punya minimal satu tier, harga di atas nol, total kuota tidak melebihi kapasitas venue, dan penjualan tutup minimal 12 menit sebelum konser.
+// @Tags         events
+// @Produce      json
+// @Param        id  path  int  true  "ID event"
+// @Success      200  {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      401  {object}  helper.ErrorResponse
+// @Failure      403  {object}  helper.ErrorResponse
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      409  {object}  helper.ErrorResponse  "INVALID_STATE_TRANSITION"
+// @Failure      422  {object}  helper.ErrorResponse  "Aturan publish tidak terpenuhi"
+// @Security     BearerAuth
+// @Router       /events/{id}/publish [post]
 func (s *EventService) PublishEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -273,6 +383,19 @@ func (s *EventService) PublishEvent(c *fiber.Ctx) error {
 }
 
 // PauseSale menangani POST /api/v1/events/:id/pause.
+// PauseSale godoc
+//
+// @Summary      Menghentikan penjualan sementara
+// @Tags         events
+// @Produce      json
+// @Param        id  path  int  true  "ID event"
+// @Success      200  {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      401  {object}  helper.ErrorResponse
+// @Failure      403  {object}  helper.ErrorResponse
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      409  {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /events/{id}/pause [post]
 func (s *EventService) PauseSale(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -293,6 +416,19 @@ func (s *EventService) PauseSale(c *fiber.Ctx) error {
 }
 
 // ResumeSale menangani POST /api/v1/events/:id/resume.
+// ResumeSale godoc
+//
+// @Summary      Melanjutkan penjualan
+// @Tags         events
+// @Produce      json
+// @Param        id  path  int  true  "ID event"
+// @Success      200  {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      401  {object}  helper.ErrorResponse
+// @Failure      403  {object}  helper.ErrorResponse
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      409  {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /events/{id}/resume [post]
 func (s *EventService) ResumeSale(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -313,6 +449,19 @@ func (s *EventService) ResumeSale(c *fiber.Ctx) error {
 }
 
 // CloseSale menangani POST /api/v1/events/:id/close.
+// CloseSale godoc
+//
+// @Summary      Menutup penjualan secara permanen
+// @Tags         events
+// @Produce      json
+// @Param        id  path  int  true  "ID event"
+// @Success      200  {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      401  {object}  helper.ErrorResponse
+// @Failure      403  {object}  helper.ErrorResponse
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      409  {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /events/{id}/close [post]
 func (s *EventService) CloseSale(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -333,6 +482,24 @@ func (s *EventService) CloseSale(c *fiber.Ctx) error {
 }
 
 // CancelEvent menangani POST /api/v1/events/:id/cancel.
+// CancelEvent godoc
+//
+// @Summary      Membatalkan event
+// @Description  Hanya organizer pemilik atau admin. Respons 202 karena pembatalan booking diproses menyusul lewat outbox dan scheduler.
+// @Tags         events
+// @Accept       json
+// @Produce      json
+// @Param        id    path  int                        true  "ID event"
+// @Param        body  body  model.CancelEventRequest    true  "Alasan pembatalan"
+// @Success      202   {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      400   {object}  helper.ErrorResponse
+// @Failure      401   {object}  helper.ErrorResponse
+// @Failure      403   {object}  helper.ErrorResponse
+// @Failure      404   {object}  helper.ErrorResponse
+// @Failure      409   {object}  helper.ErrorResponse  "INVALID_STATE_TRANSITION"
+// @Failure      422   {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /events/{id}/cancel [post]
 func (s *EventService) CancelEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -347,9 +514,7 @@ func (s *EventService) CancelEvent(c *fiber.Ctx) error {
 		return helper.Forbidden()
 	}
 
-	var body struct {
-		Reason string `json:"reason" validate:"required,min=3,max=500"`
-	}
+	var body model.CancelEventRequest
 	if err := c.BodyParser(&body); err != nil {
 		return helper.NewAppError(400, "MALFORMED_JSON", "Format request tidak valid.")
 	}
@@ -366,6 +531,20 @@ func (s *EventService) CancelEvent(c *fiber.Ctx) error {
 }
 
 // CompleteEvent menangani POST /api/v1/events/:id/complete.
+// CompleteEvent godoc
+//
+// @Summary      Menandai event selesai
+// @Description  Hanya boleh setelah ends_at terlewati.
+// @Tags         events
+// @Produce      json
+// @Param        id  path  int  true  "ID event"
+// @Success      200  {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      401  {object}  helper.ErrorResponse
+// @Failure      403  {object}  helper.ErrorResponse
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      409  {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /events/{id}/complete [post]
 func (s *EventService) CompleteEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -434,6 +613,20 @@ func asActor(a middleware.Actor) usecase.Actor {
 }
 
 // ArchiveEvent menangani POST /api/v1/events/:id/archive.
+// ArchiveEvent godoc
+//
+// @Summary      Mengarsipkan draft event
+// @Description  Hanya event DRAFT yang bisa diarsipkan.
+// @Tags         events
+// @Produce      json
+// @Param        id  path  int  true  "ID event"
+// @Success      200  {object}  helper.SuccessResponse{data=model.Event}
+// @Failure      401  {object}  helper.ErrorResponse
+// @Failure      403  {object}  helper.ErrorResponse
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      409  {object}  helper.ErrorResponse  "INVALID_STATE_TRANSITION"
+// @Security     BearerAuth
+// @Router       /events/{id}/archive [post]
 func (s *EventService) ArchiveEvent(c *fiber.Ctx) error {
 	eventID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
@@ -450,6 +643,21 @@ func (s *EventService) ArchiveEvent(c *fiber.Ctx) error {
 }
 
 // DeleteTier menangani DELETE /api/v1/tiers/:id.
+// DeleteTier godoc
+//
+// @Summary      Menghapus tier pada draft event
+// @Description  Dipakai untuk memperbaiki kode tier yang salah ketik. Event yang sudah published membekukan konfigurasi.
+// @Tags         events
+// @Produce      json
+// @Param        id  path  int  true  "ID tier"
+// @Success      204  "Tier dihapus, tanpa body"
+// @Failure      401  {object}  helper.ErrorResponse
+// @Failure      403  {object}  helper.ErrorResponse
+// @Failure      404  {object}  helper.ErrorResponse
+// @Failure      409  {object}  helper.ErrorResponse  "EVENT_CONFIGURATION_FROZEN"
+// @Failure      422  {object}  helper.ErrorResponse
+// @Security     BearerAuth
+// @Router       /tiers/{id} [delete]
 func (s *EventService) DeleteTier(c *fiber.Ctx) error {
 	tierID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
