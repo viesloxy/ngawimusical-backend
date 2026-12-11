@@ -56,12 +56,17 @@ func (s *AuthService) Register(router fiber.Router) {
 // @Produce      json
 // @Success      204  "Permintaan diterima, tanpa body"
 // @Failure      401  {object}  helper.ErrorResponse
+// @Failure      429  {object}  helper.ErrorResponse
 // @Security     BearerAuth
 // @Router       /auth/verify-email/request [post]
 func (s *AuthService) RequestEmailVerification(c *fiber.Ctx) error {
 	actor, ok := middleware.GetActor(c)
 	if !ok {
 		return helper.Unauthenticated()
+	}
+	// Setiap permintaan mengirim email, jadi dibatasi per user agar tidak bisa dipakai membanjiri kotak masuk.
+	if err := s.enforceLimit(c, "verify-request:user:"+strconv.FormatInt(actor.UserID, 10)); err != nil {
+		return err
 	}
 	if _, err := s.usecase.RequestEmailVerification(c.UserContext(), actor.UserID); err != nil {
 		return err

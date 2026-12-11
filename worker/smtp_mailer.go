@@ -17,11 +17,15 @@ type SMTPMailer struct {
 	from     string
 	username string
 	password string
-	timeout  time.Duration
+	// requireTLS menolak mengirim bila server tidak menawarkan STARTTLS, agar token dan password tidak lewat jalur polos.
+	requireTLS bool
+	timeout    time.Duration
 }
 
-func NewSMTPMailer(addr, from, username, password string) *SMTPMailer {
-	return &SMTPMailer{addr: addr, from: from, username: username, password: password, timeout: 10 * time.Second}
+// NewSMTPMailer membuat mailer. TLS wajib bila requireTLS atau kredensial diisi; selain itu STARTTLS dipakai bila tersedia.
+func NewSMTPMailer(addr, from, username, password string, requireTLS bool) *SMTPMailer {
+	return &SMTPMailer{addr: addr, from: from, username: username, password: password,
+		requireTLS: requireTLS || username != "", timeout: 10 * time.Second}
 }
 
 // SendEmail memakai idempotencyKey sebagai Message-ID agar kiriman ulang mudah dikenali.
@@ -49,6 +53,8 @@ func (m *SMTPMailer) SendEmail(idempotencyKey, to, subject, body string) (string
 		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
 			return "", fmt.Errorf("starttls: %w", err)
 		}
+	} else if m.requireTLS {
+		return "", errTLSRequired
 	}
 	if m.username != "" {
 		if err := c.Auth(smtp.PlainAuth("", m.username, m.password, host)); err != nil {
@@ -74,7 +80,10 @@ func (m *SMTPMailer) SendEmail(idempotencyKey, to, subject, body string) (string
 	return msgID, c.Quit()
 }
 
-var errHeaderInjection = errors.New("header email memuat baris baru")
+var (
+	errHeaderInjection = errors.New("header email memuat baris baru")
+	errTLSRequired     = errors.New("server smtp tidak menawarkan STARTTLS, padahal TLS diwajibkan")
+)
 
 // buildMessage menyusun pesan teks UTF-8. Nilai header yang memuat CR atau LF ditolak agar tidak bisa menyisipkan header lain.
 func buildMessage(from, to, subject, body, key string, now time.Time) ([]byte, string, error) {

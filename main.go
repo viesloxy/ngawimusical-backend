@@ -144,7 +144,8 @@ func run() error {
 	}
 	authUsecase.WithMailOutbox(repository.NewPostgresOutboxRepository(pool), mailKeyID, mailKey)
 	authMail := usecase.NewAuthMailUsecase(txManager, repository.NewNotificationRepository(),
-		worker.NewSMTPMailer(cfg.Worker.SMTPAddr, cfg.Worker.SMTPFrom, cfg.Worker.SMTPUsername, cfg.Worker.SMTPPassword),
+		worker.NewSMTPMailer(cfg.Worker.SMTPAddr, cfg.Worker.SMTPFrom, cfg.Worker.SMTPUsername, cfg.Worker.SMTPPassword,
+			cfg.App.Env == "production"),
 		map[string][]byte{mailKeyID: mailKey}, cfg.Worker.OutboxLease)
 	authService := service.NewAuthService(authUsecase, limiter, registerLimiter)
 
