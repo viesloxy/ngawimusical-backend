@@ -17,6 +17,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"go.mongodb.org/mongo-driver/mongo/readpref"
 
+	"github.com/viesloxy/ngawimusical-backend/app/model"
 	"github.com/viesloxy/ngawimusical-backend/app/repository"
 	"github.com/viesloxy/ngawimusical-backend/app/service"
 	"github.com/viesloxy/ngawimusical-backend/config"
@@ -136,6 +137,15 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("siapkan usecase auth: %w", err)
 	}
+	// Token email dienkripsi dengan key yang sama dengan token tiket, dibedakan lewat kid.
+	mailKey, err := cfg.Auth.TicketKey()
+	if err != nil {
+		return err
+	}
+	authUsecase.WithMailOutbox(repository.NewPostgresOutboxRepository(pool), mailKeyID, mailKey)
+	authMail := usecase.NewAuthMailUsecase(txManager, repository.NewNotificationRepository(),
+		worker.NewSMTPMailer(cfg.Worker.SMTPAddr, cfg.Worker.SMTPFrom, cfg.Worker.SMTPUsername, cfg.Worker.SMTPPassword),
+		map[string][]byte{mailKeyID: mailKey}, cfg.Worker.OutboxLease)
 	authService := service.NewAuthService(authUsecase, limiter, registerLimiter)
 
 	eventRepo := repository.NewPostgresEventRepository(pool)
@@ -166,7 +176,10 @@ func run() error {
 		cfg.Business.ReleaseGrace,
 	)
 	hostname, _ := os.Hostname()
-	outboxRelay := usecase.NewOutboxRelay(txManager, outboxRepo, worker.NewAsynqPublisher(queueRedis, "default"),
+	outboxRelay := usecase.NewOutboxRelay(txManager, outboxRepo, worker.NewAsynqPublisher(queueRedis, "default", map[string]string{
+		model.OutboxEventEmailVerificationRequested: notificationQueue,
+		model.OutboxEventPasswordResetRequested:     notificationQueue,
+	}),
 		fmt.Sprintf("%s-%d", hostname, os.Getpid()), cfg.Worker.OutboxLease, 100)
 	maintenanceUsecase := usecase.NewMaintenanceUsecase(txManager, repository.NewMaintenanceRepository())
 	bookingService := service.NewBookingService(bookingUsecase, []byte(cfg.Auth.CursorSecret))
@@ -184,7 +197,7 @@ func run() error {
 	app.Use(middleware.RequestID())
 	route.Register(app, health, authService, eventService, bookingService, cfg.App.SwaggerEnabled)
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 
 	if role == "api" || role == "all" {
 		go func() {
@@ -206,6 +219,16 @@ func run() error {
 				return fmt.Sprintf("%+v", res), err
 			}); err != nil {
 				errCh <- fmt.Errorf("worker: %w", err)
+			}
+		}()
+		go func() {
+			deliver := worker.DeliverFunc(authMail.Deliver)
+			if err := worker.RunConsumer(ctx, logger, queueRedis, notificationQueue, cfg.Redis.AsynqConcurrency,
+				map[string]worker.DeliverFunc{
+					model.OutboxEventEmailVerificationRequested: deliver,
+					model.OutboxEventPasswordResetRequested:     deliver,
+				}, func(err error) bool { return errors.Is(err, usecase.ErrDeliveryPermanent) }); err != nil {
+				errCh <- fmt.Errorf("consumer email: %w", err)
 			}
 		}()
 	}
@@ -247,6 +270,13 @@ func run() error {
 	logger.Info("aplikasi berhenti")
 	return nil
 }
+
+const (
+	// notificationQueue adalah queue Asynq untuk email. Event lain tetap di queue "default".
+	notificationQueue = "notification"
+	// mailKeyID adalah kid untuk token email terenkripsi di outbox.
+	mailKeyID = "mail1"
+)
 
 func validRole(role string) bool {
 	switch role {

@@ -55,6 +55,13 @@ services:
       timeout: 5s
       retries: 10
 
+  # Penangkap email untuk pengembangan. Kotak masuk: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+
   api:
     build:
       context: .
@@ -115,6 +122,9 @@ services:
       MONGO_URI: mongodb://mongo:27017
       MONGO_DATABASE: ${MONGO_DATABASE:-ngawimusical}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-development-access-secret-change-me}
+      TICKET_TOKEN_ENC_KEY: ${TICKET_TOKEN_ENC_KEY:-development-ticket-key-change-me}
+      SMTP_ADDR: ${SMTP_ADDR:-mailpit:1025}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@ngawimusical.local}
     depends_on:
       postgres:
         condition: service_healthy
@@ -124,6 +134,8 @@ services:
         condition: service_healthy
       mongo:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     command: ["-role=worker"]
 
   scheduler:

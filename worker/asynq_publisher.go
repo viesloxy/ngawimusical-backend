@@ -18,10 +18,12 @@ import (
 type AsynqPublisher struct {
 	client *asynq.Client
 	queue  string
+	routes map[string]string
 }
 
-func NewAsynqPublisher(rc redis.UniversalClient, queue string) *AsynqPublisher {
-	return &AsynqPublisher{client: asynq.NewClientFromRedisClient(rc), queue: queue}
+// NewAsynqPublisher menaruh event ke queue bawaan, kecuali tipe event yang punya rute sendiri di routes.
+func NewAsynqPublisher(rc redis.UniversalClient, queue string, routes map[string]string) *AsynqPublisher {
+	return &AsynqPublisher{client: asynq.NewClientFromRedisClient(rc), queue: queue, routes: routes}
 }
 
 func (p *AsynqPublisher) Publish(ctx context.Context, ev model.Outbox) error {
@@ -35,8 +37,12 @@ func (p *AsynqPublisher) Publish(ctx context.Context, ev model.Outbox) error {
 	if err != nil {
 		return fmt.Errorf("susun task: %w", err)
 	}
+	queue, ok := p.routes[ev.EventType]
+	if !ok {
+		queue = p.queue
+	}
 	_, err = p.client.EnqueueContext(ctx, asynq.NewTask("outbox:"+ev.EventType, body),
-		asynq.TaskID(ev.ID), asynq.Queue(p.queue), asynq.MaxRetry(10))
+		asynq.TaskID(ev.ID), asynq.Queue(queue), asynq.MaxRetry(10))
 	if errors.Is(err, asynq.ErrTaskIDConflict) {
 		return nil // sudah ada di antrean: pengiriman ulang yang aman
 	}

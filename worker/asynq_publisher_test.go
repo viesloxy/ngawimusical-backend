@@ -30,7 +30,7 @@ func TestAsynqPublisherIsIdempotentPerEventID(t *testing.T) {
 	insp := asynq.NewInspectorFromRedisClient(rc)
 	t.Cleanup(func() { _ = insp.DeleteQueue(queue, true) })
 
-	pub := NewAsynqPublisher(rc, queue)
+	pub := NewAsynqPublisher(rc, queue, nil)
 	ev := model.Outbox{ID: uuid.NewString(), AggregateID: "booking:1", AggregateVersion: 1, EventType: "BookingHeld", SchemaVersion: 1, Payload: []byte(`{"a":1}`)}
 
 	for i := 0; i < 2; i++ {
