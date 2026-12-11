@@ -47,21 +47,26 @@ func (s *AuthService) Register(router fiber.Router) {
 
 // RequestEmailVerification menangani POST /api/v1/auth/verify-email/request.
 // Respons 204 untuk alur token aksi tidak membocorkan apakah akun atau token ada.
-// Token mentah belum dikirim ke user karena layanan email belum ada; usecase hanya mengembalikannya ke pemanggil.
+// Token dikirim worker ke email user lewat outbox, bukan lewat respons ini.
 // RequestEmailVerification godoc
 //
 // @Summary      Meminta token verifikasi email
-// @Description  Selalu 204 agar tidak membocorkan apakah akun atau token ada. Pengiriman email belum tersedia.
+// @Description  Selalu 204 agar tidak membocorkan apakah akun atau token ada. Token dikirim ke email akun oleh worker.
 // @Tags         auth
 // @Produce      json
 // @Success      204  "Permintaan diterima, tanpa body"
 // @Failure      401  {object}  helper.ErrorResponse
+// @Failure      429  {object}  helper.ErrorResponse
 // @Security     BearerAuth
 // @Router       /auth/verify-email/request [post]
 func (s *AuthService) RequestEmailVerification(c *fiber.Ctx) error {
 	actor, ok := middleware.GetActor(c)
 	if !ok {
 		return helper.Unauthenticated()
+	}
+	// Setiap permintaan mengirim email, jadi dibatasi per user agar tidak bisa dipakai membanjiri kotak masuk.
+	if err := s.enforceLimit(c, "verify-request:user:"+strconv.FormatInt(actor.UserID, 10)); err != nil {
+		return err
 	}
 	if _, err := s.usecase.RequestEmailVerification(c.UserContext(), actor.UserID); err != nil {
 		return err
@@ -99,7 +104,7 @@ func (s *AuthService) ConfirmEmail(c *fiber.Ctx) error {
 // ForgotPassword godoc
 //
 // @Summary      Meminta token reset password
-// @Description  Selalu 204, termasuk untuk email yang tidak terdaftar, agar tidak bisa dipakai menebak akun.
+// @Description  Selalu 204, termasuk untuk email yang tidak terdaftar, agar tidak bisa dipakai menebak akun. Bila akun ada, token dikirim ke email oleh worker.
 // @Tags         auth
 // @Accept       json
 // @Produce      json

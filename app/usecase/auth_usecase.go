@@ -2,7 +2,9 @@ package usecase
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -29,6 +31,18 @@ type AuthUsecase struct {
 	tokens    *helper.TokenIssuer
 	cfg       AuthUsecaseConfig
 	dummyHash string
+
+	// Pengiriman email lewat outbox. Nil berarti token aksi hanya dibuat (dipakai tes lama).
+	outbox  repository.OutboxRepository
+	mailKID string
+	mailKey []byte
+}
+
+// WithMailOutbox membuat setiap token verifikasi email dan reset password ikut menulis event outbox
+// dalam transaksi yang sama. Token dienkripsi dengan key (32 byte) agar tidak tersimpan mentah.
+func (a *AuthUsecase) WithMailOutbox(outbox repository.OutboxRepository, keyID string, key []byte) *AuthUsecase {
+	a.outbox, a.mailKID, a.mailKey = outbox, keyID, key
+	return a
 }
 
 // NewAuthUsecase menyiapkan usecase. Dummy hash dibuat sekali agar login ke akun
@@ -224,7 +238,7 @@ const (
 var errTokenInvalid = helper.NewAppError(http.StatusBadRequest, "TOKEN_INVALID", "Token tidak valid atau sudah kedaluwarsa.")
 
 // RequestEmailVerification membuat token verifikasi email untuk user yang sedang login.
-// Mengembalikan string kosong bila email sudah terverifikasi. Pengiriman email belum ada.
+// Mengembalikan string kosong bila email sudah terverifikasi. Email dikirim worker lewat outbox.
 func (a *AuthUsecase) RequestEmailVerification(ctx context.Context, userID int64) (string, error) {
 	var raw string
 	err := a.tx.WithTx(ctx, func(ctx context.Context, db repository.DBTX) error {
@@ -238,7 +252,7 @@ func (a *AuthUsecase) RequestEmailVerification(ctx context.Context, userID int64
 		if user.EmailVerifiedAt != nil {
 			return nil
 		}
-		raw, err = a.issueActionToken(ctx, db, user.ID, model.PurposeVerifyEmail, verifyEmailTTL)
+		raw, err = a.issueActionToken(ctx, db, user, model.PurposeVerifyEmail, verifyEmailTTL)
 		return err
 	})
 	return raw, err
@@ -271,7 +285,7 @@ func (a *AuthUsecase) RequestPasswordReset(ctx context.Context, email string) (s
 		if model.LoginBlockReason(user.Status) != nil {
 			return nil
 		}
-		raw, err = a.issueActionToken(ctx, db, user.ID, model.PurposeResetPassword, resetPasswordTTL)
+		raw, err = a.issueActionToken(ctx, db, user, model.PurposeResetPassword, resetPasswordTTL)
 		return err
 	})
 	return raw, err
@@ -303,19 +317,49 @@ func (a *AuthUsecase) ResetPassword(ctx context.Context, raw, newPassword string
 	})
 }
 
-// issueActionToken menyimpan hash token aksi dan mengembalikan token mentahnya sekali saja.
-func (a *AuthUsecase) issueActionToken(ctx context.Context, db repository.DBTX, userID int64, purpose string, ttl time.Duration) (string, error) {
+// issueActionToken menyimpan hash token aksi, menjadwalkan emailnya lewat outbox,
+// dan mengembalikan token mentahnya sekali saja.
+func (a *AuthUsecase) issueActionToken(ctx context.Context, db repository.DBTX, user model.User, purpose string, ttl time.Duration) (string, error) {
 	raw, err := helper.NewRefreshToken()
 	if err != nil {
 		return "", err
 	}
-	err = a.users.CreateIdentityActionToken(ctx, db, model.IdentityActionToken{
-		UserID:    userID,
+	expiresAt := time.Now().UTC().Add(ttl)
+	if err := a.users.CreateIdentityActionToken(ctx, db, model.IdentityActionToken{
+		UserID:    user.ID,
 		TokenHash: helper.HashRefreshToken(raw),
 		Purpose:   purpose,
-		ExpiresAt: time.Now().UTC().Add(ttl),
-	})
-	return raw, err
+		ExpiresAt: expiresAt,
+	}); err != nil {
+		return "", err
+	}
+	if a.outbox == nil {
+		return raw, nil
+	}
+
+	sealed, err := helper.SealTicketToken(a.mailKID, a.mailKey, raw)
+	if err != nil {
+		return "", fmt.Errorf("enkripsi token email: %w", err)
+	}
+	payload, err := json.Marshal(model.AuthEmailPayload{UserID: user.ID, Email: user.Email, SealedToken: sealed, ExpiresAt: expiresAt})
+	if err != nil {
+		return "", err
+	}
+	eventType := model.OutboxEventEmailVerificationRequested
+	if purpose == model.PurposeResetPassword {
+		eventType = model.OutboxEventPasswordResetRequested
+	}
+	if err := a.outbox.Create(ctx, db, &model.Outbox{
+		ID:               uuid.NewString(),
+		AggregateID:      fmt.Sprintf("user:%d", user.ID),
+		AggregateVersion: 1, // email bukan perubahan state user; urutan antar-event tidak dipakai
+		EventType:        eventType,
+		SchemaVersion:    1,
+		Payload:          payload,
+	}); err != nil {
+		return "", fmt.Errorf("tulis outbox email: %w", err)
+	}
+	return raw, nil
 }
 
 // consumeActionToken menandai token terpakai secara atomik. Token yang tidak cocok ditolak generik.

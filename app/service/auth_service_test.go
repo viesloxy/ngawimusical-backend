@@ -213,6 +213,35 @@ func TestVerifyEmailRequestWithoutTokenReturns401(t *testing.T) {
 	}
 }
 
+func TestVerifyEmailRequestIsLimitedPerUser(t *testing.T) {
+	app := newAuthApp(t, middleware.NewMemoryLimiter(2, time.Minute))
+
+	postJSON(t, app, "/api/v1/auth/register", testRegisterBody, nil)
+	_, body := postJSON(t, app, "/api/v1/auth/login", `{"email":"a@example.com","password":"rahasia123"}`, nil)
+	var session struct {
+		Data struct {
+			AccessToken string `json:"access_token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &session); err != nil {
+		t.Fatalf("decode login: %v", err)
+	}
+
+	request := func() (*http.Response, []byte) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/verify-email/request", nil)
+		req.Header.Set("Authorization", "Bearer "+session.Data.AccessToken)
+		return doRequest(t, app, req)
+	}
+	for i := 0; i < 2; i++ {
+		if resp, body := request(); resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("permintaan #%d harus 204, dapat %d: %s", i+1, resp.StatusCode, body)
+		}
+	}
+	if resp, body := request(); resp.StatusCode != http.StatusTooManyRequests || errorCode(t, body) != "RATE_LIMITED" {
+		t.Fatalf("permintaan ke-3 harus 429 RATE_LIMITED, dapat %d: %s", resp.StatusCode, body)
+	}
+}
+
 func TestRegisterOverLimitReturns429(t *testing.T) {
 	app := newAuthApp(t, middleware.NewMemoryLimiter(5, time.Minute))
 

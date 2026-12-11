@@ -32,7 +32,7 @@ Fokus utama sistem adalah mencegah stok negatif, membatasi tiket per akun, membu
 | --- | --- | --- | --- |
 | 1 | Registrasi dan login | Semua | Selesai |
 | 2 | Refresh token dan logout | Attendee, organizer, admin | Selesai |
-| 3 | Verifikasi email dan reset password | Semua | Selesai di kode, pengiriman email belum |
+| 3 | Verifikasi email dan reset password | Semua | Selesai, token dikirim lewat email oleh worker |
 | 4 | Katalog event published | Publik | Selesai |
 | 5 | Pengelolaan draft event dan tier | Organizer, admin | Selesai |
 | 6 | Publish, pause, resume, close, cancel | Organizer, admin | Selesai |
@@ -178,6 +178,8 @@ go mod tidy
 go run . -role=api
 ```
 
+Email verifikasi dan reset password dikirim oleh worker (`-role=worker` atau `all`) lewat SMTP. Untuk pengembangan, jalankan `docker compose up -d mailpit` lalu buka kotak masuknya di `http://localhost:8025`. Alamat server diatur lewat `SMTP_ADDR` dan `SMTP_FROM`.
+
 Migrasi berjalan otomatis saat aplikasi start dan dilindungi advisory lock agar aman ketika API, worker, dan scheduler start bersamaan.
 
 Dokumentasi API bisa dinyalakan dengan `SWAGGER_ENABLED=true`. Lihat bagian Dokumentasi API di bawah.
@@ -246,14 +248,14 @@ Sudah berjalan:
 - Reservasi hold, pembatalan hold, dan idempotency untuk create maupun cancel.
 - Pelepasan hold kedaluwarsa dan hold pada event yang dibatalkan.
 - Relay outbox ke antrean Asynq, scheduler expiry, dan pembersihan data kedaluwarsa.
+- Pengiriman email verifikasi dan reset password: outbox, consumer Asynq queue `notification`, dan SMTP (Mailpit untuk pengembangan).
 - Health check, Docker Compose, dan test integrasi repository termasuk uji konkurensi stok.
 
 Belum dikerjakan:
 
 - Pembayaran, webhook, refund, e-ticket, check-in, dan ulasan.
-- Consumer pembayaran dan notifikasi.
+- Consumer pembayaran, serta notifikasi booking dan refund.
 - Waiting room dan admission pass.
-- Pengiriman email verifikasi dan reset password.
 - Load test penuh dan pengujian end-to-end otomatis di CI.
 
 ## Pranala

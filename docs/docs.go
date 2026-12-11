@@ -153,7 +153,7 @@ const docTemplate = `{
         },
         "/auth/password/forgot": {
             "post": {
-                "description": "Selalu 204, termasuk untuk email yang tidak terdaftar, agar tidak bisa dipakai menebak akun.",
+                "description": "Selalu 204, termasuk untuk email yang tidak terdaftar, agar tidak bisa dipakai menebak akun. Bila akun ada, token dikirim ke email oleh worker.",
                 "consumes": [
                     "application/json"
                 ],
@@ -445,7 +445,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Selalu 204 agar tidak membocorkan apakah akun atau token ada. Pengiriman email belum tersedia.",
+                "description": "Selalu 204 agar tidak membocorkan apakah akun atau token ada. Token dikirim ke email akun oleh worker.",
                 "produces": [
                     "application/json"
                 ],
@@ -459,6 +459,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/helper.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
                         "schema": {
                             "$ref": "#/definitions/helper.ErrorResponse"
                         }

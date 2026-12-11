@@ -563,7 +563,7 @@ paths:
       consumes:
       - application/json
       description: Selalu 204, termasuk untuk email yang tidak terdaftar, agar tidak
-        bisa dipakai menebak akun.
+        bisa dipakai menebak akun. Bila akun ada, token dikirim ke email oleh worker.
       parameters:
       - description: Email akun
         in: body
@@ -741,8 +741,8 @@ paths:
       - auth
   /auth/verify-email/request:
     post:
-      description: Selalu 204 agar tidak membocorkan apakah akun atau token ada. Pengiriman
-        email belum tersedia.
+      description: Selalu 204 agar tidak membocorkan apakah akun atau token ada. Token
+        dikirim ke email akun oleh worker.
       produces:
       - application/json
       responses:
@@ -750,6 +750,10 @@ paths:
           description: Permintaan diterima, tanpa body
         "401":
           description: Unauthorized
+          schema:
+            $ref: '#/definitions/helper.ErrorResponse'
+        "429":
+          description: Too Many Requests
           schema:
             $ref: '#/definitions/helper.ErrorResponse'
       security:

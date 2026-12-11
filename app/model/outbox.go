@@ -31,7 +31,19 @@ const (
 	OutboxEventEventCancelled     = "EventCancelled"
 	OutboxEventRefundRequested    = "RefundRequested"
 	OutboxEventBookingRefunded    = "BookingRefunded"
+
+	OutboxEventEmailVerificationRequested = "EmailVerificationRequested"
+	OutboxEventPasswordResetRequested     = "PasswordResetRequested"
 )
+
+// AuthEmailPayload adalah isi event outbox untuk email verifikasi dan reset password.
+// Token disimpan terenkripsi (SealTicketToken) agar tabel outbox dan antrean tidak memuat token mentah.
+type AuthEmailPayload struct {
+	UserID      int64     `json:"user_id"`
+	Email       string    `json:"email"`
+	SealedToken string    `json:"sealed_token"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
 
 // Notification delivery state.
 const (
