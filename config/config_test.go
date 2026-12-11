@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"net/url"
 	"strings"
 	"testing"
@@ -158,5 +159,21 @@ func TestLoadRejectsNonsensicalAuthLimits(t *testing.T) {
 			t.Errorf("%s=%s harus ditolak", key, value)
 		}
 		t.Setenv(key, "")
+	}
+}
+
+func TestTicketKeyAcceptsBase64OrRaw32Bytes(t *testing.T) {
+	raw := strings.Repeat("k", 32)
+	for name, value := range map[string]string{
+		"base64": base64.StdEncoding.EncodeToString([]byte(raw)),
+		"mentah": raw,
+	} {
+		key, err := AuthConfig{TicketTokenEncKey: value}.TicketKey()
+		if err != nil || string(key) != raw {
+			t.Errorf("%s: key=%q err=%v; want 32 byte yang sama", name, key, err)
+		}
+	}
+	if _, err := (AuthConfig{TicketTokenEncKey: "terlalu-pendek"}).TicketKey(); err == nil {
+		t.Error("key bukan 32 byte harus ditolak")
 	}
 }

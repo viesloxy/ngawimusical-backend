@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/url"
@@ -102,6 +103,12 @@ type WorkerConfig struct {
 	OutboxLease           time.Duration
 	ExpiryScanInterval    time.Duration
 	PaymentReconcileEvery time.Duration
+
+	// SMTP untuk email verifikasi dan reset password. Bawaan mengarah ke Mailpit lokal.
+	SMTPAddr     string
+	SMTPFrom     string
+	SMTPUsername string
+	SMTPPassword string
 }
 
 type ObservabilityConfig struct {
@@ -271,6 +278,16 @@ func Load() (Config, error) {
 	if cfg.Worker.PaymentReconcileEvery, err = envDuration("PAYMENT_RECONCILE_INTERVAL", 15*time.Second); err != nil {
 		errs = append(errs, err)
 	}
+	cfg.Worker.SMTPAddr = envString("SMTP_ADDR", "127.0.0.1:1025")
+	cfg.Worker.SMTPFrom = envString("SMTP_FROM", "no-reply@ngawimusical.local")
+	cfg.Worker.SMTPUsername = envString("SMTP_USERNAME", "")
+	cfg.Worker.SMTPPassword = envString("SMTP_PASSWORD", "")
+	if _, _, err := net.SplitHostPort(cfg.Worker.SMTPAddr); err != nil {
+		errs = append(errs, fmt.Errorf("SMTP_ADDR harus berbentuk host:port"))
+	}
+	if !strings.Contains(cfg.Worker.SMTPFrom, "@") || strings.ContainsAny(cfg.Worker.SMTPFrom, "\r\n<> ") {
+		errs = append(errs, fmt.Errorf("SMTP_FROM harus alamat email polos, misalnya no-reply@domain"))
+	}
 
 	cfg.Observability = ObservabilityConfig{
 		OTLPEndpoint: envString("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
@@ -343,7 +360,21 @@ func validateAuth(cfg Config) []error {
 	if a.BcryptCost < 4 || a.BcryptCost > 14 {
 		errs = append(errs, fmt.Errorf("BCRYPT_COST harus antara 4 dan 14"))
 	}
+	if _, err := cfg.Auth.TicketKey(); err != nil {
+		errs = append(errs, err)
+	}
 	return errs
+}
+
+// TicketKey mengembalikan key AES-256 dari TICKET_TOKEN_ENC_KEY: base64 dari 32 byte, atau 32 byte mentah.
+func (a AuthConfig) TicketKey() ([]byte, error) {
+	if key, err := base64.StdEncoding.DecodeString(a.TicketTokenEncKey); err == nil && len(key) == 32 {
+		return key, nil
+	}
+	if len(a.TicketTokenEncKey) == 32 {
+		return []byte(a.TicketTokenEncKey), nil
+	}
+	return nil, fmt.Errorf("TICKET_TOKEN_ENC_KEY harus base64 dari 32 byte atau tepat 32 karakter")
 }
 
 // validateProduction menolak nilai bawaan pengembangan dan konfigurasi tidak aman saat APP_ENV=production.
@@ -366,8 +397,8 @@ func validateProduction(cfg Config) []error {
 		}
 		seen[sec.value] = sec.name
 	}
-	if len(a.TicketTokenEncKey) != 32 || strings.HasPrefix(a.TicketTokenEncKey, "development-") {
-		errs = append(errs, fmt.Errorf("TICKET_TOKEN_ENC_KEY harus tepat 32 byte dan bukan bawaan pengembangan"))
+	if strings.HasPrefix(a.TicketTokenEncKey, "development-") {
+		errs = append(errs, fmt.Errorf("TICKET_TOKEN_ENC_KEY tidak boleh memakai bawaan pengembangan"))
 	}
 	if cfg.DB.Password == "ngawimusical" || cfg.DB.Password == "" {
 		errs = append(errs, fmt.Errorf("DB_PASSWORD tidak boleh kosong atau bawaan pengembangan"))
