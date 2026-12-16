@@ -123,7 +123,7 @@ services:
       MONGO_DATABASE: ${MONGO_DATABASE:-ngawimusical}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-development-access-secret-change-me}
       TICKET_TOKEN_ENC_KEY: ${TICKET_TOKEN_ENC_KEY:-development-ticket-key-change-me}
-      SMTP_ADDR: ${SMTP_ADDR:-mailpit:1025}
+      SMTP_ADDR: mailpit:1025
       SMTP_FROM: ${SMTP_FROM:-no-reply@ngawimusical.local}
     depends_on:
       postgres:
