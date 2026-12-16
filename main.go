@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -200,6 +201,14 @@ func run() error {
 
 	errCh := make(chan error, 3)
 
+	// Defer di atas menutup PostgreSQL dan Redis, jadi worker dan scheduler harus selesai lebih dulu.
+	// Tanpa menunggu, consumer Asynq panic karena Redis tertutup di tengah shutdown-nya.
+	var background sync.WaitGroup
+	defer func() {
+		stop()
+		background.Wait()
+	}()
+
 	if role == "api" || role == "all" {
 		go func() {
 			address := fmt.Sprintf(":%d", cfg.App.Port)
@@ -211,7 +220,7 @@ func run() error {
 	}
 
 	if role == "worker" || role == "all" {
-		go func() {
+		background.Go(func() {
 			if err := worker.Run(ctx, logger, cfg.Worker, func(ctx context.Context) (string, error) {
 				res, err := outboxRelay.RunOnce(ctx)
 				if res == (usecase.RelayResult{}) {
@@ -221,8 +230,8 @@ func run() error {
 			}); err != nil {
 				errCh <- fmt.Errorf("worker: %w", err)
 			}
-		}()
-		go func() {
+		})
+		background.Go(func() {
 			deliver := worker.DeliverFunc(authMail.Deliver)
 			if err := worker.RunConsumer(ctx, logger, queueRedis, notificationQueue, cfg.Redis.AsynqConcurrency,
 				map[string]worker.DeliverFunc{
@@ -231,11 +240,11 @@ func run() error {
 				}, func(err error) bool { return errors.Is(err, usecase.ErrDeliveryPermanent) }); err != nil {
 				errCh <- fmt.Errorf("consumer email: %w", err)
 			}
-		}()
+		})
 	}
 
 	if role == "scheduler" || role == "all" {
-		go func() {
+		background.Go(func() {
 			if err := worker.RunScheduler(ctx, logger, cfg.Worker, func(ctx context.Context, limit int) (int, error) {
 				expired, err1 := bookingUsecase.ExpireDue(ctx, limit)
 				released, err2 := bookingUsecase.ReleaseHoldsOfCancelledEvents(ctx, limit)
@@ -246,7 +255,7 @@ func run() error {
 			}); err != nil {
 				errCh <- fmt.Errorf("scheduler: %w", err)
 			}
-		}()
+		})
 	}
 
 	select {
