@@ -359,7 +359,8 @@ func (uc *EventUsecase) UpdateTier(ctx context.Context, tierID int64, actor Acto
 	var updated *model.TicketTier
 
 	if err := uc.txMgr.WithTx(ctx, func(ctx context.Context, tx repository.DBTX) error {
-		tier, err := uc.tierRepo.GetByIDForUpdate(ctx, tx, tierID)
+		// Baca tanpa lock hanya untuk mengetahui event-nya; urutan lock: event, lalu tier.
+		peek, err := uc.tierRepo.GetByID(ctx, tx, tierID)
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
 				return helper.NotFound()
@@ -367,7 +368,7 @@ func (uc *EventUsecase) UpdateTier(ctx context.Context, tierID int64, actor Acto
 			return fmt.Errorf("ambil tier: %w", err)
 		}
 
-		event, err := uc.eventRepo.GetByIDForUpdate(ctx, tx, tier.EventID)
+		event, err := uc.eventRepo.GetByIDForUpdate(ctx, tx, peek.EventID)
 		if err != nil {
 			return fmt.Errorf("ambil event: %w", err)
 		}
@@ -378,6 +379,14 @@ func (uc *EventUsecase) UpdateTier(ctx context.Context, tierID int64, actor Acto
 
 		if event.Status != model.EventStatusDraft {
 			return helper.Conflict("EVENT_CONFIGURATION_FROZEN", "Tier hanya bisa diubah pada event draft.")
+		}
+
+		tier, err := uc.tierRepo.GetByIDForUpdate(ctx, tx, tierID)
+		if err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return helper.NotFound()
+			}
+			return fmt.Errorf("kunci tier: %w", err)
 		}
 
 		if tier.Version != req.Version {

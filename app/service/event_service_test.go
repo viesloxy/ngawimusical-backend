@@ -155,7 +155,7 @@ func (f *fakeTierRepo) Update(ctx context.Context, tx repository.DBTX, tier *mod
 
 func (f *fakeTierRepo) HoldStock(ctx context.Context, tx repository.DBTX, tierID int64, eventID int64, quantity int) (*model.TicketTier, error) {
 	t, ok := f.tiers[tierID]
-	if !ok {
+	if !ok || t.EventID != eventID {
 		return nil, repository.ErrNotFound
 	}
 	if t.AvailableCount() < quantity {
@@ -626,5 +626,45 @@ func TestDraftTierCanBeDeletedOnlyBeforePublish(t *testing.T) {
 	app, _, _ = lifecycleApp(published, &model.TicketTier{ID: 8, EventID: 1, Quota: 5})
 	if resp, _ := doRequest(t, app, httptest.NewRequest(http.MethodDelete, "/api/v1/tiers/8", nil)); resp.StatusCode != http.StatusConflict {
 		t.Errorf("hapus tier event terbit = %d; want 409", resp.StatusCode)
+	}
+}
+
+type lockLogEvents struct {
+	*fakeEventRepo
+	log *[]string
+}
+
+func (r lockLogEvents) GetByIDForUpdate(ctx context.Context, tx repository.DBTX, id int64) (*model.Event, error) {
+	*r.log = append(*r.log, "event")
+	return r.fakeEventRepo.GetByIDForUpdate(ctx, tx, id)
+}
+
+type lockLogTiers struct {
+	*fakeTierRepo
+	log *[]string
+}
+
+func (r lockLogTiers) GetByIDForUpdate(ctx context.Context, tx repository.DBTX, id int64) (*model.TicketTier, error) {
+	*r.log = append(*r.log, "tier")
+	return r.fakeTierRepo.GetByIDForUpdate(ctx, tx, id)
+}
+
+// Urutan lock global: event guard sebelum tier. Urutan terbalik bisa deadlock dengan CreateHold dan DeleteTier.
+func TestUpdateTierLocksEventBeforeTier(t *testing.T) {
+	var order []string
+	events, tiers := newFakeEventRepo(), newFakeTierRepo()
+	events.events[1] = &model.Event{ID: 1, OrganizerID: 1, Status: model.EventStatusDraft, VenueCapacity: 100, Version: 1}
+	tiers.tiers[1] = &model.TicketTier{ID: 1, EventID: 1, Name: "Lama", PriceAmount: 1000, Quota: 10, Version: 1}
+	uc := usecase.NewEventUsecase(&noopTxMgr{}, lockLogEvents{events, &order}, lockLogTiers{tiers, &order},
+		&fakeStaffRepo{}, &fakeAuditRepo{}, &fakeOutboxRepo{})
+
+	name := "Baru"
+	tier, err := uc.UpdateTier(context.Background(), 1, usecase.Actor{ID: 1, Role: model.RoleOrganizer},
+		model.UpdateTierRequest{Name: &name, Version: 1}, "req_uji")
+	if err != nil || tier.Name != "Baru" {
+		t.Fatalf("UpdateTier = %+v, %v", tier, err)
+	}
+	if strings.Join(order, ",") != "event,tier" {
+		t.Errorf("urutan lock = %v; want [event tier]", order)
 	}
 }
