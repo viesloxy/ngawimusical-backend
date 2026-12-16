@@ -534,7 +534,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Mengurangi stok secara atomik dengan conditional update. Idempotency-Key wajib 16 sampai 128 karakter.\nKode error 409: SOLD_OUT, USER_LIMIT_EXCEEDED, IDEMPOTENCY_KEY_REUSED, OPERATION_IN_PROGRESS, SALE_NOT_ACTIVE.",
+                "description": "Mengurangi stok secara atomik dengan conditional update. Idempotency-Key wajib 16 sampai 128 karakter.\nKode error 409: SOLD_OUT, USER_LIMIT_EXCEEDED, ACTIVE_HOLD_EXISTS, IDEMPOTENCY_KEY_REUSED, OPERATION_IN_PROGRESS, SALE_NOT_ACTIVE.",
                 "consumes": [
                     "application/json"
                 ],

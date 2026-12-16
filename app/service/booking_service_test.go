@@ -669,3 +669,54 @@ func TestReleaseHoldsOfCancelledEventsFreesStockAndLeavesOthersAlone(t *testing.
 		t.Errorf("putaran kedua n=%d moves=%d; want 0 dan 1 (tidak melepas dua kali)", n, len(st.inventory.moves))
 	}
 }
+
+// holdResult mengirim create hold untuk user 1 dan mengembalikan status HTTP beserta error.code.
+func holdResult(t *testing.T, app *fiber.App, key, body string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/bookings", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", key)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("request gagal: %v", err)
+	}
+	var out helper.ErrorResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return resp.StatusCode, out.Error.Code
+}
+
+// Hold aktif yang sudah menghabiskan batas akun tetap dijawab ACTIVE_HOLD_EXISTS, bukan USER_LIMIT_EXCEEDED:
+// klien harus diarahkan ke hold yang ada, bukan diberi tahu kuotanya habis.
+func TestCreateHoldConflictCodes(t *testing.T) {
+	app, eventRepo, tierRepo, _ := setupBookingTestApp()
+	ev := openEventWithTier(eventRepo, tierRepo)
+	ev.MaxTicketsPerUser = 2
+
+	if status, code := holdResult(t, app, "conflict-key-00000001", `{"event_id":1,"tier_id":1,"quantity":3}`); status != 409 || code != "USER_LIMIT_EXCEEDED" {
+		t.Errorf("melebihi batas = %d %s; want 409 USER_LIMIT_EXCEEDED", status, code)
+	}
+	if status, code := holdResult(t, app, "conflict-key-00000002", `{"event_id":1,"tier_id":1,"quantity":2}`); status != 201 {
+		t.Fatalf("hold pertama = %d %s; want 201", status, code)
+	}
+	if status, code := holdResult(t, app, "conflict-key-00000003", `{"event_id":1,"tier_id":1,"quantity":1}`); status != 409 || code != "ACTIVE_HOLD_EXISTS" {
+		t.Errorf("hold kedua = %d %s; want 409 ACTIVE_HOLD_EXISTS", status, code)
+	}
+	if status, code := holdResult(t, app, "conflict-key-00000002", `{"event_id":1,"tier_id":1,"quantity":1}`); status != 409 || code != "IDEMPOTENCY_KEY_REUSED" {
+		t.Errorf("key sama payload beda = %d %s; want 409 IDEMPOTENCY_KEY_REUSED", status, code)
+	}
+}
+
+func TestCreateHoldUnknownOrForeignTierReturns404(t *testing.T) {
+	app, eventRepo, tierRepo, _ := setupBookingTestApp()
+	openEventWithTier(eventRepo, tierRepo)
+	tierRepo.tiers[2] = &model.TicketTier{ID: 2, EventID: 99, PriceAmount: 1000, Quota: 10}
+
+	for i, tier := range []int{2, 12345} {
+		status, code := holdResult(t, app, fmt.Sprintf("unknown-tier-key-%04d", i), fmt.Sprintf(`{"event_id":1,"tier_id":%d,"quantity":1}`, tier))
+		if status != 404 || code != "RESOURCE_NOT_FOUND" {
+			t.Errorf("tier %d = %d %s; want 404 RESOURCE_NOT_FOUND", tier, status, code)
+		}
+	}
+}

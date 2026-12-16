@@ -145,17 +145,18 @@ func (uc *BookingUsecase) CreateHold(ctx context.Context, req CreateHoldRequestI
 			return fmt.Errorf("lock user event limit: %w", err)
 		}
 
-		if userLimit.RemainingCapacity() < req.Quantity {
-			return helper.Conflict("USER_LIMIT_EXCEEDED", "Jumlah tiket melebihi batas akun untuk konser ini.")
-		}
-
-		// Cek apakah user sudah punya hold aktif (1 hold aktif per user per event)
+		// Cek apakah user sudah punya hold aktif (1 hold aktif per user per event).
+		// Diperiksa sebelum batas akun karena hold aktif ikut memakan batas itu.
 		activeBooking, err := uc.bookingRepo.FindActiveByUserAndEvent(ctx, tx, req.UserID, req.EventID)
 		if err != nil && !errors.Is(err, repository.ErrNotFound) {
 			return fmt.Errorf("cek active booking: %w", err)
 		}
 		if activeBooking != nil {
 			return helper.Conflict("ACTIVE_HOLD_EXISTS", "Anda masih memiliki reservasi aktif yang belum diselesaikan.")
+		}
+
+		if userLimit.RemainingCapacity() < req.Quantity {
+			return helper.Conflict("USER_LIMIT_EXCEEDED", "Jumlah tiket melebihi batas akun untuk konser ini.")
 		}
 
 		// 4. Booking Record (Persiapkan ID dan Kode Booking)
@@ -169,6 +170,9 @@ func (uc *BookingUsecase) CreateHold(ctx context.Context, req CreateHoldRequestI
 		if err != nil {
 			if errors.Is(err, repository.ErrSoldOut) {
 				return helper.Conflict("SOLD_OUT", "Tiket untuk kategori ini sudah habis.")
+			}
+			if errors.Is(err, repository.ErrNotFound) {
+				return helper.NotFound()
 			}
 			return fmt.Errorf("hold tier stock: %w", err)
 		}

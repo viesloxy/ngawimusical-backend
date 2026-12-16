@@ -804,7 +804,7 @@ paths:
       - application/json
       description: |-
         Mengurangi stok secara atomik dengan conditional update. Idempotency-Key wajib 16 sampai 128 karakter.
-        Kode error 409: SOLD_OUT, USER_LIMIT_EXCEEDED, IDEMPOTENCY_KEY_REUSED, OPERATION_IN_PROGRESS, SALE_NOT_ACTIVE.
+        Kode error 409: SOLD_OUT, USER_LIMIT_EXCEEDED, ACTIVE_HOLD_EXISTS, IDEMPOTENCY_KEY_REUSED, OPERATION_IN_PROGRESS, SALE_NOT_ACTIVE.
       parameters:
       - description: Kunci idempotensi, 16 sampai 128 karakter
         in: header
