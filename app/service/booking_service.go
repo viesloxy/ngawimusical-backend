@@ -41,7 +41,7 @@ func (s *BookingService) Register(router fiber.Router, g middleware.Guards) {
 //
 // @Summary      Membuat hold tiket
 // @Description  Mengurangi stok secara atomik dengan conditional update. Idempotency-Key wajib 16 sampai 128 karakter.
-// @Description  Kode error 409: SOLD_OUT, USER_LIMIT_EXCEEDED, IDEMPOTENCY_KEY_REUSED, OPERATION_IN_PROGRESS, SALE_NOT_ACTIVE.
+// @Description  Kode error 409: SOLD_OUT, USER_LIMIT_EXCEEDED, ACTIVE_HOLD_EXISTS, IDEMPOTENCY_KEY_REUSED, OPERATION_IN_PROGRESS, SALE_NOT_ACTIVE.
 // @Tags         bookings
 // @Accept       json
 // @Produce      json

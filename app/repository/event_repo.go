@@ -34,6 +34,7 @@ type TicketTierRepository interface {
 	Update(ctx context.Context, tx DBTX, tier *model.TicketTier) error
 	// Delete menghapus tier; dipakai hanya untuk event DRAFT. FK RESTRICT menolak tier yang sudah punya booking.
 	Delete(ctx context.Context, tx DBTX, id int64) error
+	// HoldStock menahan stok secara atomik. ErrSoldOut bila stok kurang, ErrNotFound bila tier tidak ada di event itu.
 	HoldStock(ctx context.Context, tx DBTX, tierID int64, eventID int64, quantity int) (*model.TicketTier, error)
 	ReleaseHeldStock(ctx context.Context, tx DBTX, tierID int64, quantity int) error
 	ConfirmSale(ctx context.Context, tx DBTX, tierID int64, quantity int) error
@@ -416,6 +417,15 @@ func (r *PostgresTicketTierRepository) HoldStock(ctx context.Context, tx DBTX, t
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			// Nol baris berarti stok kurang atau tier bukan milik event ini; bedakan agar klien tidak salah paham.
+			var exists bool
+			if err := r.executor(tx).QueryRow(ctx,
+				`SELECT EXISTS (SELECT 1 FROM ticket_tiers WHERE id = $1 AND event_id = $2)`, tierID, eventID).Scan(&exists); err != nil {
+				return nil, fmt.Errorf("cek tier: %w", err)
+			}
+			if !exists {
+				return nil, ErrNotFound
+			}
 			return nil, ErrSoldOut
 		}
 		return nil, fmt.Errorf("hold stock: %w", err)
